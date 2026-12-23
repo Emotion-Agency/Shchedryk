@@ -1,3 +1,5 @@
+export const NOISE_CELLS = 64
+
 export const GLOW = `
 struct Glow {
   size: vec2f,
@@ -17,11 +19,14 @@ struct Glow {
 }
 
 @group(0) @binding(0) var<uniform> G: Glow;
+@group(0) @binding(1) var tNoise: texture_3d<f32>;
+@group(0) @binding(2) var sNoise: sampler;
 
 const PI = 3.14159265;
 const GOLD = vec3f(1.0, 0.69, 0.32);
 const AMBER = vec3f(1.0, 0.47, 0.15);
 const CANDLE = vec3f(1.0, 0.88, 0.66);
+const REACH = 106.0;
 
 fn hash1(n: f32) -> f32 {
   return fract(sin(n * 127.1 + 11.7) * 43758.5453);
@@ -34,14 +39,9 @@ fn hash3(p: vec3f) -> f32 {
 }
 
 fn noise(p: vec3f) -> f32 {
-  let i = floor(p);
   let f = fract(p);
-  let u = f * f * (3.0 - 2.0 * f);
-  let a = mix(hash3(i), hash3(i + vec3f(1.0, 0.0, 0.0)), u.x);
-  let b = mix(hash3(i + vec3f(0.0, 1.0, 0.0)), hash3(i + vec3f(1.0, 1.0, 0.0)), u.x);
-  let c = mix(hash3(i + vec3f(0.0, 0.0, 1.0)), hash3(i + vec3f(1.0, 0.0, 1.0)), u.x);
-  let d = mix(hash3(i + vec3f(0.0, 1.0, 1.0)), hash3(i + vec3f(1.0, 1.0, 1.0)), u.x);
-  return mix(mix(a, b, u.y), mix(c, d, u.y), u.z);
+  let at = floor(p) + f * f * (3.0 - 2.0 * f) + 0.5;
+  return textureSampleLevel(tNoise, sNoise, at / ${NOISE_CELLS}.0, 0.0).r;
 }
 
 fn wisps(p: vec3f) -> f32 {
@@ -119,6 +119,42 @@ fn auraVertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(corner * 2.0 - 1.0, 0.0, 1.0);
 }
 
+fn flames(p: vec2f, edge: vec2f, reach: f32, up: f32) -> f32 {
+  let flow = vec3f(edge * 0.085, reach * 0.05 - G.rise * 0.8);
+  let warp = noise(vec3f(p * 0.03, G.rise * 0.35)) * 1.6;
+  let lick = smoothstep(0.25, 0.9, wisps(flow + vec3f(warp, warp * 0.6, 0.0)));
+  let tall = (4.0 + 24.0 * lick) * (1.0 + 0.35 * up) * (1.0 + 0.35 * G.hover);
+  return exp(-reach / tall) * (0.25 + 1.1 * lick);
+}
+
+fn rays(p: vec2f, reach: f32) -> f32 {
+  let ray = normalize(vec2f(p.x * 0.5, p.y) + vec2f(0.0001));
+  let spin = G.time * 0.09;
+  let turned = vec2f(ray.x * cos(spin) - ray.y * sin(spin), ray.x * sin(spin) + ray.y * cos(spin));
+  let wide = noise(vec3f(turned * 4.0, G.time * 0.3 + 4.0));
+  let thin = noise(vec3f(turned * 13.0, 9.0 - G.time * 0.2));
+  let beam = smoothstep(0.28, 0.95, wide * 0.55 + thin * 0.55);
+  return beam * exp(-reach / (24.0 + 16.0 * wide)) * (0.6 + 0.8 * G.hover);
+}
+
+fn halo(p: vec2f, normal: vec2f, edge: vec2f, reach: f32, force: f32) -> vec3f {
+  let up = clamp(-normal.y, -1.0, 1.0);
+  let flame = flames(p, edge, reach, up);
+  return GOLD * (exp(-reach / 14.0) * 0.4 + exp(-reach / 40.0) * 0.2) * force
+    + mix(AMBER, GOLD, exp(-reach / 16.0)) * flame * 0.5 * force
+    + GOLD * rays(p, reach) * 0.95;
+}
+
+fn surface(p: vec2f, d: f32, near: f32) -> vec3f {
+  let period = fract(G.time / 4.4);
+  let sweep = mix(-G.pill.x - 60.0, G.pill.x + 60.0, smoothstep(0.0, 0.26, period));
+  let slant = p.x + p.y * 0.5 - sweep;
+  let sheen = exp(-slant * slant / 150.0) * 0.6 + exp(-(slant + 24.0) * (slant + 24.0) / 14.0) * 0.35;
+  return vec3f(1.0, 0.95, 0.86) * sheen * (1.0 - G.calm)
+    + CANDLE * exp(d / 5.0) * (0.35 + 0.35 * G.hover)
+    + vec3f(1.0, 0.94, 0.84) * near * 0.4;
+}
+
 @fragment
 fn auraFragment(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let p = (at.xy - G.size * 0.5) / G.scale;
@@ -127,38 +163,27 @@ fn auraFragment(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let spine = vec2f(clamp(p.x, -h, h), 0.0);
   let away = p - spine;
   let far = max(length(away), 0.001);
-  let normal = away / far;
   let d = far - r;
+  if (d > REACH) {
+    return vec4f(0.0);
+  }
+  let normal = away / far;
   let outside = smoothstep(-0.7, 0.7, d);
   let inside = 1.0 - outside;
   let reach = max(d, 0.0);
   let share = along(p);
-  let up = clamp(-normal.y, -1.0, 1.0);
 
   let breath = 0.86 + 0.14 * sin(G.time * 1.9) * (1.0 - G.calm);
   let near = exp(-dot(p - G.pointer, p - G.pointer) / 1500.0) * G.hover;
   let force = breath * (1.0 + 0.55 * G.hover + 0.5 * G.press);
 
-  let edge = spine + normal * r;
-  let flow = vec3f(edge * 0.085, reach * 0.05 - G.rise * 0.8);
-  let warp = noise(vec3f(p * 0.03, G.rise * 0.35)) * 1.6;
-  let lick = smoothstep(0.25, 0.9, wisps(flow + vec3f(warp, warp * 0.6, 0.0)));
-  let tall = (4.0 + 24.0 * lick) * (1.0 + 0.35 * up) * (1.0 + 0.35 * G.hover);
-  let flame = exp(-reach / tall) * (0.25 + 1.1 * lick);
-
-  let ray = normalize(vec2f(p.x * 0.5, p.y) + vec2f(0.0001));
-  let spin = G.time * 0.09;
-  let turned = vec2f(ray.x * cos(spin) - ray.y * sin(spin), ray.x * sin(spin) + ray.y * cos(spin));
-  let wide = noise(vec3f(turned * 4.0, G.time * 0.3 + 4.0));
-  let thin = noise(vec3f(turned * 13.0, 9.0 - G.time * 0.2));
-  let beam = smoothstep(0.28, 0.95, wide * 0.55 + thin * 0.55);
-  let rays = beam * exp(-reach / (24.0 + 16.0 * wide)) * (0.6 + 0.8 * G.hover);
-
   var color = vec3f(0.0);
-  color += GOLD * (exp(-reach / 14.0) * 0.4 + exp(-reach / 40.0) * 0.2) * force;
-  color += mix(AMBER, GOLD, exp(-reach / 16.0)) * flame * 0.5 * force;
-  color += GOLD * rays * 0.95;
-  color *= outside;
+  if (outside > 0.0) {
+    color += halo(p, normal, spine + normal * r, reach, force) * outside;
+  }
+  if (inside > 0.0) {
+    color += surface(p, d, near) * inside;
+  }
 
   let chase = mix(comet(share, G.run) + 0.8 * comet(share, G.run + 0.5), 0.45, G.calm);
   let line = exp(-abs(d) * 1.25);
@@ -167,23 +192,14 @@ fn auraFragment(@builtin(position) at: vec4f) -> @location(0) vec4f {
   color += CANDLE * line * (0.22 + 4.2 * chase + spot) * (0.85 + 0.4 * G.hover);
   color += GOLD * bloom * (1.7 * chase + spot * 0.5) * mix(0.22, 1.0, outside);
 
-  let period = fract(G.time / 4.4);
-  let sweep = mix(-G.pill.x - 60.0, G.pill.x + 60.0, smoothstep(0.0, 0.26, period));
-  let slant = p.x + p.y * 0.5 - sweep;
-  let sheen = exp(-slant * slant / 150.0) * 0.6 + exp(-(slant + 24.0) * (slant + 24.0) / 14.0) * 0.35;
-  var surface = vec3f(1.0, 0.95, 0.86) * sheen * (1.0 - G.calm);
-  surface += CANDLE * exp(d / 5.0) * (0.35 + 0.35 * G.hover);
-  surface += vec3f(1.0, 0.94, 0.84) * near * 0.4;
-  color += surface * inside;
-
   let ring = G.burst * (330.0 - 190.0 * G.burst);
   let lag = d - ring;
-  let thick = select(6.0 + G.burst * 26.0, 1.6, lag > 0.0);
-  let wave = exp(-pow(lag / thick, 2.0)) * exp(-G.burst * 4.2);
+  let deep = lag / select(6.0 + G.burst * 26.0, 1.6, lag > 0.0);
+  let wave = exp(-deep * deep - G.burst * 4.2);
   let flash = exp(-G.burst * 7.0) * exp(-reach / 42.0);
   color += (CANDLE * wave * 1.1 + GOLD * flash * 2.2) * G.strength;
 
-  color *= G.power * smoothstep(0.0, 1.0, 1.0 - reach / 106.0) * window(p);
+  color *= G.power * smoothstep(0.0, 1.0, 1.0 - reach / REACH) * window(p);
   let grain = (hash3(vec3f(at.xy, fract(G.time) * 61.0)) - 0.5) / 255.0;
   let shown = light(color, mix(G.veil, 1.0, inside));
   return clamp(shown + grain * smoothstep(0.0, 0.02, shown.a), vec4f(0.0), vec4f(1.0));

@@ -91,7 +91,17 @@ export async function createDeform(ctx) {
   let idle = 1e9
   let warm = []
   let fill = 0
+  let marked = null
   const cell = (v, o) => ((v - o) / MAP.size) * N
+  const mark = box => {
+    marked ??= box
+    marked = {
+      x0: Math.min(marked.x0, box.x0),
+      z0: Math.min(marked.z0, box.z0),
+      x1: Math.max(marked.x1, box.x1),
+      z1: Math.max(marked.z1, box.z1),
+    }
+  }
   return {
     map,
     stamp(a, b, { radius = 0.5, depth = 0.22, heat = 0, rim = 0.06 } = {}) {
@@ -107,33 +117,29 @@ export async function createDeform(ctx) {
       warm = warm.filter(w => w.left > 0)
       for (const [ax, az, bx, bz, r] of list) {
         const m = r * 2.4 + 0.3
-        warm.push({
-          left: 9,
+        const box = {
           x0: Math.min(ax, bx) - m,
           z0: Math.min(az, bz) - m,
           x1: Math.max(ax, bx) + m,
           z1: Math.max(az, bz) + m,
-        })
-      }
-      let x0 = 0
-      let y0 = 0
-      let x1 = N
-      let y1 = N
-      if (!all) {
-        if (!warm.length) return
-        const lim = v => Math.max(0, Math.min(N, v))
-        const lo = (k, o) =>
-          lim(Math.floor(cell(Math.min(...warm.map(w => w[k])), o) / 8) * 8)
-        const hi = (k, o) =>
-          lim(Math.ceil(cell(Math.max(...warm.map(w => w[k])), o) / 8) * 8)
-        x0 = lo('x0', MAP.minX)
-        y0 = lo('z0', MAP.minZ)
-        x1 = hi('x1', MAP.minX)
-        y1 = hi('z1', MAP.minZ)
-        if (x1 <= x0 || y1 <= y0) {
-          list = []
-          return
         }
+        warm.push({ left: 9, ...box })
+        mark(box)
+      }
+      const boxes = all ? [marked] : warm
+      if (!boxes.length) return
+      const lim = v => Math.max(0, Math.min(N, v))
+      const lo = (k, o) =>
+        lim(Math.floor(cell(Math.min(...boxes.map(b => b[k])), o) / 8) * 8)
+      const hi = (k, o) =>
+        lim(Math.ceil(cell(Math.max(...boxes.map(b => b[k])), o) / 8) * 8)
+      const x0 = lo('x0', MAP.minX)
+      const y0 = lo('z0', MAP.minZ)
+      const x1 = hi('x1', MAP.minX)
+      const y1 = hi('z1', MAP.minZ)
+      if (x1 <= x0 || y1 <= y0) {
+        list = []
+        return
       }
       f[0] = state.dt
       f[1] = list.length

@@ -1201,29 +1201,12 @@ function addStatic(scene, g, at, label) {
 }
 
 function liveMesh(scene, mesh, instances, opts) {
-  const carrier = scene.add(
-    {
-      vertices: new ArrayBuffer(20),
-      indices: new Uint32Array(3),
-      indexCount: 0,
-    },
-    Array.from({ length: Math.ceil(mesh.vertices.byteLength / 32) }, () => ({
-      x: 0,
-      y: 0,
-      z: 0,
-    })),
-    { views: '', label: opts.label + ' vertices' }
-  )
-  new Uint8Array(carrier.data.buffer).set(new Uint8Array(mesh.vertices))
-  carrier.update()
-  const item = scene.add(mesh, instances, opts)
-  item.vb.destroy()
-  item.vb = carrier.ib
+  const item = scene.add(mesh, instances, { ...opts, moves: true })
   return {
     item,
-    pos: carrier.data,
-    nor: new Int8Array(carrier.data.buffer),
-    flush: carrier.update,
+    pos: new Float32Array(mesh.vertices),
+    nor: new Int8Array(mesh.vertices),
+    flush: item.reshape,
   }
 }
 
@@ -2085,7 +2068,7 @@ export function createCarolers(scene) {
         const y = step(w, p, face, dt, g)
         const it = w.live.item
         it.count = size > 0.01 ? 1 : 0
-        it.data.set([w.p[0], y, w.p[1], w.size * size, w.yaw])
+        it.data.set([w.p[0], y, w.p[1], w.size * size, cos(w.yaw), sin(w.yaw)])
         it.update()
         shade.cast(w, y, size)
       }

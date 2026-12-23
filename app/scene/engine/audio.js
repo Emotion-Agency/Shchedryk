@@ -1385,10 +1385,10 @@ const one = (f, ...a) =>
 
 const JOBS = { ir: one(reverb), noise: one(noise), shimmer: one(shimmer) }
 for (const m of SETS.box) JOBS['box' + m] = one(musicbox, m)
+for (const m of SETS.glass) JOBS['glass' + m] = one(chime, m)
 for (const m of SETS.dul) JOBS['dul' + m] = one(dulcimer, m)
 for (const m of SETS.bell) JOBS['bell' + m] = one(churchBell, m, BELL_LEN[m])
 for (const m of SETS.roll) JOBS['roll' + m] = one(dulcimer, m, 2 * BAR)
-for (const m of SETS.glass) JOBS['glass' + m] = one(chime, m)
 
 Object.assign(
   JOBS,
@@ -1411,7 +1411,10 @@ Object.assign(
   }
 )
 
-const FIRST = Object.keys(JOBS).slice(0, 3 + SETS.box.length)
+const FIRST = Object.keys(JOBS).slice(
+  0,
+  3 + SETS.box.length + SETS.glass.length
+)
 
 const renderSample = id => {
   const g = JOBS[id]()
@@ -1520,6 +1523,7 @@ const NAMES = [
 ]
 
 const FORM = 'abcdefghabcdefgh'
+const FORM_ALONE = 'abhabh'
 const FIN = 'Lefgdefghkz'
 
 const PLAYS = {
@@ -1544,6 +1548,7 @@ const MIX = {
   bells: [0.28, 0.42, 0],
   choir: [0.62, 0.42, 0],
   tutti: [0.5, 0.3, 0],
+  tune: [0.064, 0.7, 0],
   perc: [0.34, 0.24, 0],
   fx: [0.23, 0.6, 0],
 }
@@ -1564,21 +1569,37 @@ const O5 = UP(OST)
 const O6 = UP(OST, 2)
 const BASS_BD = 'G4/6 F4/6 Eb4/6 D4/6'
 
+const CALL = 'D6/2 C6/1 D6/1 Bb5/2'
+const ANSWER = 'D6/2 C6/1 D6/1 G5/2'
+
 const BOX = {
   a: [`${O5} ${O5} -/6 ${O5}`, '-/12 D5/3 G5/3 -/6'],
   b: [rep(O5, 4), BASS_BD],
   c: [`-/6 ${O5} -/6 ${O5}`, 'Eb5/6 D5/6 C5/6 G4/6'],
   d: [rep(O5, 4), 'Eb5/6 D5/6 C5/6 D5/6'],
-  e: [rep('D6/2 C6/1 D6/1 Bb5/2', 4), 'G4/6 G4/6 G4/6 G4/6'],
+  e: [rep(CALL, 4), 'G4/6 G4/6 G4/6 G4/6'],
   f: [UP(TOP_F), 'G4/3 D5/3 G4/3 D5/3 C5/3 Eb5/3 G4/3 D5/3'],
   g: [UP(rep(RISE, 2)), 'D4/6 A4/4 G4/2 D4/6 A4/4 G4/2'],
   h: [`${O5} ${O5} -/6 Bb5/3 G5/3`, 'F4/6 Eb4/6 D4/6 C4/6'],
-  k: [`-/18 D6/2 C6/1 D6/1 G5/2`, 'G4/12 D5/12'],
-  z: ['-/6 D6/2 C6/1 D6/1 G5/2 -/12', '-/18 G6/6'],
+  k: [`-/18 ${ANSWER}`, 'G4/12 D5/12'],
+  z: [`-/6 ${ANSWER} -/12`, '-/18 G6/6'],
   a2: [`Bb5/6 A5/3 Bb5/3 G5/6 ${O6}`, 'G4/12 D5/12'],
   c2: [`${O5} -/6 ${O5} -/6`, 'Eb5/3 G5/3 D5/3 F5/3 C5/3 Eb5/3 Bb4/3 D5/3'],
   h2: [`${O5} -/6 ${O6} -/6`, 'F4/6 Eb4/6 D4/6 C4/6'],
 }
+
+const TUNE = {
+  a: [rep(O5, 4)],
+  b: [rep(O5, 4), BASS_BD],
+  c: [`${O5} ${O5} -/6 ${O5}`],
+  d: [`${O5} -/6 ${O5} -/6`],
+  e: [`${CALL} -/6 ${CALL} -/6`],
+  h: [`${CALL} -/6 ${ANSWER} -/6`, 'G4/12 D4/12'],
+  a2: [`${O5} ${O6} ${O5} -/6`],
+  b2: [`-/6 ${O5} -/6 ${O5}`, BASS_BD],
+}
+
+const TUNE_UNDER_VOICES = [1, 0.7, 0.45]
 
 const STRUM = {
   hem: '0..3.2',
@@ -1610,6 +1631,8 @@ class Band {
     this.fin = null
     this.want = new Set()
     this.on = {}
+    this.alone = true
+    this.tune = 0
     this.now = {}
     this.shots = []
     const g = (v, to) => {
@@ -1626,7 +1649,7 @@ class Band {
       n.connect(to)
       return n
     }
-    this.out = g(0, ctx.destination)
+    this.out = g(1, ctx.destination)
     const n = 2048
     const c = new Float32Array(n + 1)
     for (let i = 0; i <= n; i++) {
@@ -1657,7 +1680,7 @@ class Band {
     }
     this.lim = comp(-8, 4, 12, 0.002, 0.16, g(0.52, shape))
     this.sum = g(1, this.lim)
-    this.few = g(0.42, this.sum)
+    this.few = g(0.42 * 1.4, this.sum)
     this.glue = comp(-20, 14, 2.2, 0.025, 0.28, this.few)
     const air = f('highshelf', 2800, 0.7, this.glue)
     air.gain.value = 4.5
@@ -1695,6 +1718,9 @@ class Band {
         p.connect(this.bus[name].in)
         return p
       })
+    this.tunePan = ctx.createStereoPanner()
+    this.tunePan.connect(this.bus.tune.in)
+    this.bus.tune.side = [this.tunePan]
     const buf = (id, to, rate = 1) => {
       const s = ctx.createBufferSource()
       s.buffer = bank.get(id)
@@ -1735,8 +1761,6 @@ class Band {
     this.t0 = t
     this.room.buffer = this.bank.get('ir')
     this.loops.forEach((s, i) => s.start(t, i * 1.3))
-    this.out.gain.setValueAtTime(0, t)
-    this.out.gain.linearRampToValueAtTime(1, t + 1.2)
     this.gust = t
   }
   time(step) {
@@ -1811,15 +1835,16 @@ class Band {
         e: k % 24,
       }
     }
+    const form = this.alone ? FORM_ALONE : FORM
     const k = Math.max(0, step - (over ? f.to : this.origin))
-    const block = ((k / 24) | 0) % 16
+    const block = ((k / 24) | 0) % form.length
     return {
       fin: false,
       block,
-      sec: FORM[block],
+      sec: form[block],
       bar: ((k % 24) / 6) | 0,
       e: k % 24,
-      twice: block > 7,
+      twice: block >= form.length / 2,
     }
   }
   chordAt(step) {
@@ -1850,13 +1875,7 @@ class Band {
       this.origin = this.fin.to
       this.fin = null
     }
-    if (
-      step % 6 === 0 &&
-      !this.fin &&
-      this.want.size &&
-      !NAMES.some(v => this.on[v])
-    )
-      this.origin = step
+    if (step % 6 === 0 && !this.fin) this.switchForm(step)
     const t = this.time(step)
     const p = this.place(step)
     if (step % 6 === 0) this.barLine(step, t, p)
@@ -1866,6 +1885,14 @@ class Band {
     if (dul) this.playDulcimer(p, t)
     if (this.on.bells) this.playBells(p, t, step)
     if (p.fin) this.playFinale(p, t)
+    if (this.tune && step >= this.origin) this.playTune(p, t)
+  }
+  switchForm(step) {
+    const alone = !this.want.size
+    if (alone === this.alone) return
+    const { sec, e } = this.place(step)
+    this.origin = alone ? step + 6 : step - FORM.indexOf(sec) * 24 - e
+    this.alone = alone
   }
   barLine(step, t, p) {
     for (const v of NAMES) {
@@ -1874,7 +1901,8 @@ class Band {
       if (go && !this.on[v]) {
         this.on[v] = { step }
         g.cancelScheduledValues(t)
-        g.setValueAtTime(p.fin ? 0.5 : 0.1, t)
+        const takesOver = v === 'musicbox' && this.tune
+        g.setValueAtTime(p.fin || takesOver ? 0.5 : 0.1, t - 0.01)
         g.linearRampToValueAtTime(1, t + 2 * BAR)
       } else if (!go && this.on[v]) {
         this.on[v] = null
@@ -1888,6 +1916,11 @@ class Band {
       t,
       1.2
     )
+    this.tune =
+      p.fin || this.want.has('musicbox')
+        ? 0
+        : (TUNE_UNDER_VOICES[this.want.size] ?? 0)
+    this.bus.tune.in.gain.setTargetAtTime(this.tune, t, BAR / 3)
     const off = p.bar * BAR
     if (p.fin) {
       if (p.block === 0 && p.bar === 0) {
@@ -1946,6 +1979,31 @@ class Band {
             }[v] ?? id
         this.phrase(v, id, v, t, off, LOUD[p.sec])
       }
+  }
+  playTune(p, t) {
+    const part = (p.twice && TUNES[p.sec + '2']) || TUNES[p.sec]
+    if (!part) return
+    const [upper, lower = []] = part
+    const swell = 0.84 + 0.16 * Math.sin((Math.PI * (p.e + 2)) / 28)
+    const r = this.rnd
+    for (const q of upper)
+      if (q.t === p.e) {
+        const at = t + (r() - 0.5) * 0.014
+        const v = swell * (q.t % 6 === 0 ? 1 : 0.74) * (0.86 + 0.28 * r())
+        this.hit('box', q.m, at, v, 'tune', 0)
+        this.hit('glass', q.m + 12, at, v * 0.3, 'tune', 0)
+      }
+    if (!this.alone) return
+    for (const q of lower)
+      if (q.t === p.e)
+        this.hit(
+          'box',
+          q.m,
+          t + 0.008 + r() * 0.012,
+          swell * 0.62 * (0.9 + 0.2 * r()),
+          'tune',
+          0
+        )
   }
   playBox(p, t) {
     const alone = this.want.size < 3
@@ -2110,14 +2168,12 @@ class Band {
     const r = this.rnd
     const to = 'fx'
     const s = Math.ceil((now + 0.03 - this.t0) / E)
-    const at =
-      !this.fin && !this.want.size ? () => CHORD.a[0] : k => this.chordAt(k)
-    const low = at(s)[0]
+    const low = this.chordAt(s)[0]
     let m = 54
     this.hit('dul', low < 50 ? low + 12 : low, this.time(s), 0.7, to)
     if (name === 'bells') this.hit('bell', 55, this.time(s), 0.8, to)
     for (let i = 0; i < 10; i++) {
-      const ch = at(s + (i >> 1)).map(x => x % 12)
+      const ch = this.chordAt(s + (i >> 1)).map(x => x % 12)
       do m++
       while (!ch.includes(m % 12))
       const t = this.time(s + i / 2) + i * i * 0.0012
@@ -2155,7 +2211,8 @@ class Band {
     const set = (p, x, tau) => p.setTargetAtTime(x, now, tau)
     set(this.wing.gain, 0.14 * v ** 1.6 * beat, 0.04)
     set(this.wingTone.frequency, 380 + 1500 * v, 0.1)
-    set(this.wingPan.pan, clamp(pan, -1, 1) * 0.8, 0.08)
+    for (const p of [this.wingPan, this.tunePan])
+      set(p.pan, clamp(pan, -1, 1) * 0.8, 0.08)
     const draw = clamp(press) * smooth(0.02, 0.35, v)
     set(this.snow.gain, 0.05 * draw, 0.06)
     if (draw > 0.15 && now >= (this.chimeAt ?? 0)) {
@@ -2265,7 +2322,7 @@ export function createAudio(createWorker) {
         band.start(ctx.currentTime + 0.06)
         if (muted) fade(0, 0.01)
         running = true
-        tick()
+        band.tick(BAR)
         timer = setInterval(tick, 25)
       })
       await Promise.race([go, wait(1500)])
@@ -2344,6 +2401,10 @@ export function createAudio(createWorker) {
 
 const BOXES = Object.fromEntries(
   Object.entries(BOX).map(([k, v]) => [k, v.map(s => line(s))])
+)
+
+const TUNES = Object.fromEntries(
+  Object.entries(TUNE).map(([k, v]) => [k, v.map(s => line(s))])
 )
 
 const DUL_OST = line(rep(OST, 4))

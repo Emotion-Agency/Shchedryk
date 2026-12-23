@@ -1,8 +1,22 @@
 import { MATERIALS, onlyMaterial } from './wgsl/materials.js'
 import { MAT } from './geo.js'
-import { MAP, MOON_DIR, terrainH, lakeD, pathD } from './world.js'
+import { GROUND_VERTEX_BYTES, buildGround } from './ground.js'
+import { MAP, MOON_DIR, TREE, terrainH, lakeD, pathD } from './world.js'
 import { ortho, lookAt, mulM, v3, noise2 } from './math.js'
+import { findSeen } from './seen.js'
+import { LOOSE_TRIANGLES, isOutside, listShown, chooseLeads } from './shown.js'
+import { newState } from './frame.js'
+import {
+  MOOD_BYTES,
+  PLACED,
+  PLACE_BYTES,
+  PLACE_FLOATS,
+  VERTEX_BYTES,
+} from './wgsl/placed.js'
 
+const TRACK_REACH = 4
+const PLANT_REACH = 9
+const GREAT_TREE = 1 << 16
 const CLIP = 'if (i.wp.y < F.clipY) { discard; }'
 
 const half = (() => {
@@ -19,15 +33,6 @@ const half = (() => {
   }
 })()
 
-const VERTEX_LAYOUT = {
-  arrayStride: 20,
-  attributes: [
-    { shaderLocation: 0, offset: 0, format: 'float32x3' },
-    { shaderLocation: 1, offset: 12, format: 'snorm8x4' },
-    { shaderLocation: 2, offset: 16, format: 'uint8x4' },
-  ],
-}
-
 const BIG = [
   MAT.SNOW,
   MAT.LOG,
@@ -37,15 +42,6 @@ const BIG = [
   MAT.WHITEWASH,
   MAT.BARK,
 ]
-
-const INSTANCE_LAYOUT = {
-  arrayStride: 32,
-  stepMode: 'instance',
-  attributes: [
-    { shaderLocation: 3, offset: 0, format: 'float32x4' },
-    { shaderLocation: 4, offset: 16, format: 'float32x4' },
-  ],
-}
 
 export function bakeTerrainMaps(ctx) {
   const N = 512
@@ -226,58 +222,36 @@ export function blankMaps(ctx) {
   }
 }
 
-const MESH_WGSL = `
-struct VIn {
-  @location(0) p: vec3f,
-  @location(1) n: vec4f,
-  @location(2) a: vec4u,
-  @location(3) i0: vec4f,
-  @location(4) i1: vec4f
-};
-
+const MESH_WGSL = `${PLACED}
 struct VOut {
   @builtin(position) pos: vec4f,
   @location(0) wp: vec3f,
   @location(1) wn: vec3f,
   @location(2) lp: vec3f,
   @location(3) ln: vec3f,
-  @location(4) a: vec4f,
-  @location(5) @interpolate(flat) inst: vec4f,
-  @location(6) @interpolate(flat) id: u32,
-  @location(7) @interpolate(flat) mask: u32
+  @location(4) a: vec3f,
+  @location(5) lamp: f32,
+  @location(6) seed: f32,
+  @location(7) id: f32
 };
 
-fn place(v: VIn) -> VOut {
+@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> VOut {
+  let v = placed(i, k);
   var o: VOut;
-  let c = cos(v.i1.x);
-  let s = sin(v.i1.x);
-  var q = v.p * v.i0.w;
-  if (v.i1.w > 0.0) {
-    let k = v.i1.w * q.y * q.y * 0.0009;
-    let ph = F.time * 0.9 + v.i1.z * 40.0;
-    q += vec3f(F.wind.x * k * (1.0 + 0.7 * sin(ph)), 0.0,
-      F.wind.z * k * (1.0 + 0.7 * sin(ph * 1.13)));
-  }
-  o.wp = vec3f(q.x * c + q.z * s, q.y, -q.x * s + q.z * c) + v.i0.xyz;
-  let n = v.n.xyz;
-  o.wn = vec3f(n.x * c + n.z * s, n.y, -n.x * s + n.z * c);
-  o.lp = v.p;
-  o.ln = n;
-  o.a = vec4f(0.0, vec3f(v.a.yzw) / 255.0);
-  o.inst = v.i1;
-  o.id = v.a.x;
+  o.pos = F.viewProj * vec4f(v.wp, 1.0);
+  o.wp = v.wp;
+  o.wn = v.wn;
+  o.lp = v.lp;
+  o.ln = v.ln;
+  o.a = v.look.yzw;
+  o.lamp = v.lamp;
+  o.seed = v.seed;
+  o.id = v.look.x * 255.0;
   return o;
 }
 
-@vertex fn vs(v: VIn) -> VOut {
-  var o = place(v);
-  o.pos = F.viewProj * vec4f(o.wp, 1.0);
-  o.mask = lampMask(o.wp, 1.5);
-  return o;
-}
-
-@vertex fn vsMoon(v: VIn) -> @builtin(position) vec4f {
-  return F.moonProj * vec4f(place(v).wp, 1.0);
+@vertex fn vsMoon(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> @builtin(position) vec4f {
+  return F.moonProj * vec4f(placed(i, k).wp, 1.0);
 }
 
 struct TOut {
@@ -285,8 +259,8 @@ struct TOut {
   @location(0) y: f32
 };
 
-@vertex fn vsTop(v: VIn) -> TOut {
-  let w = place(v).wp;
+@vertex fn vsTop(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> TOut {
+  let w = placed(i, k).wp;
   var o: TOut;
   let uv = mapUV(w.xz);
   o.y = w.y;
@@ -300,14 +274,15 @@ struct TOut {
 
 @fragment fn fs(i: VOut) -> @location(0) vec4f {
   ${CLIP}
+  let id = u32(i.id + 0.5);
   let V0 = F.camPos - i.wp;
   let V = normalize(V0);
   var n = normalize(i.wn);
-  if (i.id == 6u && dot(n, V) < 0.0) {
+  if (id == 6u && dot(n, V) < 0.0) {
     n = normalize(n - 1.4 * dot(n, V) * V);
   }
-  let s = material(i.id, i.lp, i.ln, i.wp, n, i.a.y, i.a.z, i.a.w, i.inst);
-  var c = shade(s, i.wp, n, V, i.mask);
+  let s = material(id, i.lp, i.ln, i.wp, n, i.a, i.lamp, i.seed);
+  var c = shade(s, i.wp, n, V, lampMask(i.wp));
   let d = length(V0);
   let h = hazeAmount(d, i.wp.y);
   c = mix(c, hazeColor(-V), h);
@@ -317,39 +292,40 @@ struct TOut {
 const FOLIAGE_WGSL = `
 struct Leaf {
   @builtin(position) pos: vec4f,
-  @location(0) wp: vec3f,
-  @location(1) wn: vec3f,
-  @location(2) k: vec4f,
-  @location(3) y: f32,
-  @location(4) @interpolate(flat) m: u32
+  @location(0) wn: vec3f,
+  @location(1) k: vec4f,
+  @location(2) bits: f32
 };
 
-@vertex fn vsLeaf(v: VIn) -> Leaf {
-  let q = place(v);
+@vertex fn vsLeaf(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> Leaf {
+  let v = placed(i, k);
   var o: Leaf;
-  o.pos = F.viewProj * vec4f(q.wp, 1.0);
-  o.wp = q.wp;
-  o.wn = q.wn;
-  o.k = vec4f(v.p.xz * 0.45 + v.p.y * 0.37 + v.i1.z, q.a.yz);
-  o.y = v.p.y;
-  o.m = lampMask(v.i0.xyz + vec3f(0.0, 5.0, 0.0), 9.0) | (q.id << 12u)
-    | select(0u, 65536u, v.i1.y > 7.5) | (u32(clamp(v.i1.z, 0.0, 1.0) * 32767.0) << 17u);
+  o.pos = F.viewProj * vec4f(v.wp, 1.0);
+  o.wn = v.wn;
+  o.k = vec4f(v.lp.xz * 0.45 + v.lp.y * 0.37 + v.seed, v.look.yz);
+  o.bits = f32(v.lamps | (u32(v.look.x * 255.0 + 0.5) << 12u)) + v.seed * 0.96 + 0.02;
   return o;
 }
 
+fn pointAt(pos: vec4f) -> vec3f {
+  let q = F.invViewProj * vec4f(pos.x / F.res.x * 2.0 - 1.0, 1.0 - pos.y / F.res.y * 2.0, 1.0, 1.0);
+  return F.camPos + (q.xyz / q.w - F.camPos) / (F.near * pos.w);
+}
+
 @fragment fn fsLeaf(i: Leaf) -> @location(0) vec4f {
-  let id = (i.m >> 12u) & 15u;
-  let seed = f32(i.m >> 17u) / 32767.0;
+  let bits = u32(i.bits);
+  let seed = (fract(i.bits) - 0.02) / 0.96;
+  let id = (bits >> 12u) & 15u;
   let ao = i.k.z;
   let snow = i.k.w;
-  let V0 = F.camPos - i.wp;
+  let P = pointAt(i.pos);
+  let V0 = F.camPos - P;
   let dist = length(V0);
   let V = V0 / dist;
   var n = normalize(i.wn);
   if (id == 6u && dot(n, V) < 0.0) {
     n = normalize(n - 1.4 * dot(n, V) * V);
   }
-  let P = i.wp;
   let nz = textureSample(tNoise, sWrap, i.k.xy).r - 0.5;
   let cover = select(smoothstep(0.35, 0.75, snow + nz * 0.5 * step(0.02, snow))
     * smoothstep(-0.1, 0.35, n.y + 0.25 * snow), 1.0, id == 0u);
@@ -388,7 +364,7 @@ struct Leaf {
   w += F.birdCol * F.birdLevel * 30.0 * bw * bw / (b2 + 3.0)
     * sat((dot(n, b) / sqrt(b2) + wrap) * iw) * (0.35 + 0.65 * ao)
     * birdShadow(P + n * 0.5 + b / sqrt(b2) * 0.5);
-  var mask = i.m & 4095u;
+  var mask = bits & 4095u;
   while (mask != 0u) {
     let Q = F.lights[firstTrailingBit(mask)];
     mask &= mask - 1u;
@@ -407,8 +383,8 @@ struct Leaf {
         * sat((dot(n, d) / sqrt(d2) + wrap) * iw);
     }
   }
-  if ((i.m & 65536u) != 0u) {
-    let h = sat(i.y / 15.0) * 0.85;
+  if ((bits & ${GREAT_TREE}u) != 0u) {
+    let h = sat((P.y - ${TREE.y}) / 15.0) * 0.85;
     w += vec3f(1.0, 0.50, 0.18) * smoothstep(h, h + 0.15, F.lights[8].level)
       * (0.05 + 0.22 * ao * ao);
   }
@@ -422,8 +398,7 @@ const TERRAIN_WGSL = `
 struct TV {
   @builtin(position) pos: vec4f,
   @location(0) wp: vec3f,
-  @location(1) wn: vec3f,
-  @location(2) @interpolate(flat) mask: u32
+  @location(1) wn: vec3f
 };
 
 fn deformAt(xz: vec2f) -> vec4f {
@@ -434,12 +409,9 @@ fn deformAt(xz: vec2f) -> vec4f {
 @vertex fn vs(@location(0) p: vec3f, @location(1) n: vec4f) -> TV {
   var o: TV;
   o.wp = p;
-  let uv = mapUV(p.xz);
-  let k = inMap(uv);
   o.wp.y -= deformAt(p.xz).r * step(0.05, p.y);
   o.wn = n.xyz;
   o.pos = F.viewProj * vec4f(o.wp, 1.0);
-  o.mask = lampMask(o.wp, 1.5);
   return o;
 }
 
@@ -463,41 +435,49 @@ fn deformAt(xz: vec2f) -> vec4f {
   let uv = mapUV(i.wp.xz);
   let k = inMap(uv);
   var gn = normalize(i.wn);
-  let tm = textureSampleLevel(tTerrain, sClamp, uv, 0.0);
   if (k > 0.0) {
+    let tm = textureSampleLevel(tTerrain, sClamp, uv, 0.0);
     let nn = vec3f(tm.g, sqrt(max(0.0, 1.0 - tm.g * tm.g - tm.b * tm.b)), tm.b);
     gn = normalize(mix(gn, nn, k));
   }
-  let path = textureSample(tPath, sClamp, uv).r * k;
-  let df = deformAt(i.wp.xz);
   var s = snowSurf(i.wp, gn, 1.0);
-  let rip = textureSample(tNoise, sWrap, i.wp.xz * vec2f(0.055, 0.16)).g * 0.16
-    * smoothstep(150.0, 30.0, d);
-  s.n = bump(s.n, i.wp, rip, 1.0);
-  if (path > 0.01) {
-    let f = textureSample(tNoise, sWrap, i.wp.xz * 0.62).b;
-    let f2 = textureSample(tNoise, sWrap, i.wp.zx * 0.29 + 0.4).r;
-    let e = smoothstep(0.15, 0.75, path + (f2 - 0.5) * 0.4);
-    s.n = bump(s.n, i.wp, (f * 0.20 + f2 * 0.1 - 0.2) * e, 1.0);
-    s.alb *= mix(vec3f(1.0), vec3f(0.66, 0.70, 0.78), e * (0.55 + 0.45 * (1.0 - f)));
-    s.ao *= 1.0 - 0.35 * e * (1.0 - f);
+  if (d < 150.0) {
+    let rip = textureSample(tNoise, sWrap, i.wp.xz * vec2f(0.055, 0.16)).g * 0.16
+      * smoothstep(150.0, 30.0, d);
+    s.n = bump(s.n, i.wp, rip, 1.0);
   }
-  let tx = 1.0 / vec2f(textureDimensions(tDeform));
-  let e1 = MAP_SIZE * tx.x;
-  let hx = textureSampleLevel(tDeform, sClamp, uv + vec2f(tx.x, 0.0), 0.0).r
-    - textureSampleLevel(tDeform, sClamp, uv - vec2f(tx.x, 0.0), 0.0).r;
-  let hz = textureSampleLevel(tDeform, sClamp, uv + vec2f(0.0, tx.y), 0.0).r
-    - textureSampleLevel(tDeform, sClamp, uv - vec2f(0.0, tx.y), 0.0).r;
-  s.n = normalize(s.n + vec3f(hx, 0.0, hz) * k / (2.0 * e1) * 1.3);
-  s.ao *= 1.0 - 0.55 * smoothstep(0.02, 0.3, df.r);
-  s.emi += F.birdCol * (df.g * df.g * 2.6 + pow(df.g, 6.0) * 5.0);
-  let rock = smoothstep(0.62, 0.48,
-    gn.y + (textureSample(tNoise, sWrap, i.wp.xz * 0.021).g - 0.5) * 0.35)
-    * smoothstep(12.0, 40.0, i.wp.y);
-  s.alb = mix(s.alb, vec3f(0.075, 0.085, 0.105), rock);
-  s.snow = 1.0 - rock;
-  s.sss *= 1.0 - rock;
-  var c = shade(s, i.wp, gn, V, i.mask);
+  if (k > 0.0) {
+    let path = textureSample(tPath, sClamp, uv).r * k;
+    if (path > 0.01) {
+      let f = textureSample(tNoise, sWrap, i.wp.xz * 0.62).b;
+      let f2 = textureSample(tNoise, sWrap, i.wp.zx * 0.29 + 0.4).r;
+      let e = smoothstep(0.15, 0.75, path + (f2 - 0.5) * 0.4);
+      s.n = bump(s.n, i.wp, (f * 0.20 + f2 * 0.1 - 0.2) * e, 1.0);
+      s.alb *= mix(vec3f(1.0), vec3f(0.66, 0.70, 0.78), e * (0.55 + 0.45 * (1.0 - f)));
+      s.ao *= 1.0 - 0.35 * e * (1.0 - f);
+    }
+    let df = deformAt(i.wp.xz);
+    if (df.r != 0.0 || df.g != 0.0) {
+      let tx = 1.0 / vec2f(textureDimensions(tDeform));
+      let e1 = MAP_SIZE * tx.x;
+      let hx = textureSampleLevel(tDeform, sClamp, uv + vec2f(tx.x, 0.0), 0.0).r
+        - textureSampleLevel(tDeform, sClamp, uv - vec2f(tx.x, 0.0), 0.0).r;
+      let hz = textureSampleLevel(tDeform, sClamp, uv + vec2f(0.0, tx.y), 0.0).r
+        - textureSampleLevel(tDeform, sClamp, uv - vec2f(0.0, tx.y), 0.0).r;
+      s.n = normalize(s.n + vec3f(hx, 0.0, hz) * k / (2.0 * e1) * 1.3);
+      s.ao *= 1.0 - 0.55 * smoothstep(0.02, 0.3, df.r);
+      s.emi += F.birdCol * (df.g * df.g * 2.6 + pow(df.g, 6.0) * 5.0);
+    }
+  }
+  if (i.wp.y > 12.0 && gn.y < 0.8) {
+    let rock = smoothstep(0.62, 0.48,
+      gn.y + (textureSample(tNoise, sWrap, i.wp.xz * 0.021).g - 0.5) * 0.35)
+      * smoothstep(12.0, 40.0, i.wp.y);
+    s.alb = mix(s.alb, vec3f(0.075, 0.085, 0.105), rock);
+    s.snow = 1.0 - rock;
+    s.sss *= 1.0 - rock;
+  }
+  var c = shade(s, i.wp, gn, V, lampMask(i.wp));
   let h = hazeAmount(d, i.wp.y);
   c = mix(c, hazeColor(-V), h);
   return vec4f(c, 1.0);
@@ -566,14 +546,18 @@ const CALM_WGSL = K => `
   return vec4f(lo, hi, 0.0, 1.0);
 }`
 
+const isAlive = it =>
+  it.living.some(t => t.sway > 0) || (it.foliage && it.n / 3 > LOOSE_TRIANGLES)
+
 export async function createScene(ctx, maps) {
   const { device } = ctx
-  const terrain = buildTerrain()
-  const tv = ctx.buffer(terrain.v, GPUBufferUsage.VERTEX)
-  const ti = ctx.buffer(terrain.i, GPUBufferUsage.INDEX)
+  const land = buildGround()
+  const { STORAGE, VERTEX, INDEX } = GPUBufferUsage
+  const tv = ctx.buffer(land.vertices, VERTEX)
+  const ti = ctx.buffer(land.whole, INDEX)
   const TL = [
     {
-      arrayStride: 16,
+      arrayStride: GROUND_VERTEX_BYTES,
       attributes: [
         { shaderLocation: 0, offset: 0, format: 'float32x3' },
         { shaderLocation: 1, offset: 12, format: 'snorm8x4' },
@@ -587,6 +571,13 @@ export async function createScene(ctx, maps) {
     layout: pBGL,
     entries: [{ binding: 0, resource: maps.paths.createView() }],
   })
+  const placedBGL = device.createBindGroupLayout({
+    entries: [0, 1, 2].map(binding => ({
+      binding,
+      visibility: GPUShaderStage.VERTEX,
+      buffer: { type: 'read-only-storage' },
+    })),
+  })
   const mm = ctx.shader(MATERIALS + MESH_WGSL, 'mesh')
   const tm = ctx.shader(
     MATERIALS +
@@ -594,8 +585,9 @@ export async function createScene(ctx, maps) {
       'struct TOut { @builtin(position) pos: vec4f, @location(0) y: f32 };',
     'terrain'
   )
-  const B = [VERTEX_LAYOUT, INSTANCE_LAYOUT]
-  const L0 = device.createPipelineLayout({ bindGroupLayouts: [ctx.frameBGL] })
+  const L0 = device.createPipelineLayout({
+    bindGroupLayouts: [ctx.frameBGL, placedBGL],
+  })
   const L1 = device.createPipelineLayout({
     bindGroupLayouts: [ctx.frameBGL, pBGL],
   })
@@ -652,11 +644,11 @@ export async function createScene(ctx, maps) {
               onlyMaterial(id) +
                 code
                   .replaceAll(CLIP, '')
-                  .replace('i.id == 6u', 'false')
-                  .replace('material(i.id,', `material(${id}u,`),
+                  .replace('id == 6u', 'false')
+                  .replace('material(id,', `material(${id}u,`),
               `material ${id}`
             ),
-            buffers: B,
+            layouts: [placedBGL],
             refl: false,
           })
           .then(p => p.main)
@@ -665,7 +657,7 @@ export async function createScene(ctx, maps) {
   const [mesh, big, leaf, ter, mMoon, tMoon, mTop, tTop] = await Promise.all([
     split(MATERIALS + MESH_WGSL, {
       label: 'mesh',
-      buffers: B,
+      layouts: [placedBGL],
       cullMode: 'none',
     }),
     fast(MESH_WGSL),
@@ -678,7 +670,7 @@ export async function createScene(ctx, maps) {
       ),
       vs: 'vsLeaf',
       fs: 'fsLeaf',
-      buffers: B,
+      layouts: [placedBGL],
       cullMode: 'none',
     }),
     split(
@@ -687,218 +679,224 @@ export async function createScene(ctx, maps) {
         'struct TOut { @builtin(position) pos: vec4f, @location(0) y: f32 };',
       { label: 'terrain', buffers: TL, layouts: [pBGL], cullMode: 'back' }
     ),
-    depthOnly(L0, mm, B, 'vsMoon'),
+    depthOnly(L0, mm, [], 'vsMoon'),
     depthOnly(L1, tm, TL, 'vsMoon'),
-    top(mm, B, L0),
+    top(mm, [], L0),
     top(tm, TL, L1),
   ])
   const items = []
+  const total = { vertices: 0, places: 0, indices: 0, corners: land.count }
+  const alive = []
+  let lean
+  let lamps
+  let placedBG
+  let buffers = null
+  let lists = null
   const moonProj = (() => {
     const c = [0, 4, -18]
     const d = MOON_DIR
     const view = lookAt(v3.mad(c, d, 160), c, [0, 1, 0])
     return mulM(ortho(-72, 72, -46, 46, 10, 320), view)
   })()
-  const cull = (it, planes) => {
-    const R = it.runs
-    R.length = 0
-    if (!it.count) return
-    if (!planes || !it.groups) {
-      R.push(0, it.count)
-      return
+  const load = () => {
+    const vertices = new Uint8Array(total.vertices * VERTEX_BYTES)
+    const places = new Uint8Array(total.places * PLACE_BYTES)
+    const indices = new Uint32Array(total.indices)
+    let place = 0
+    for (const it of [...items].sort((a, b) => isAlive(b) - isAlive(a))) {
+      it.place = place
+      place += it.placed
+      if (isAlive(it)) alive.push(...it.living)
+      vertices.set(new Uint8Array(it.mesh.vertices), it.vertex * VERTEX_BYTES)
+      places.set(new Uint8Array(it.data.buffer), it.place * PLACE_BYTES)
+      indices.set(it.indices, it.from)
     }
-    let from = 0
-    let count = 0
-    for (const g of it.groups) {
-      let out = false
-      for (let k = 0; k < 4 && !out; k++) {
-        const q = planes[k]
-        out = q[0] * g.x + q[1] * g.y + q[2] * g.z + q[3] < -g.r
-      }
-      if (out) {
-        if (count) R.push(from, count)
-        count = 0
-      } else {
-        if (!count) from = g.from
-        count += g.count
-      }
+    lean = new Float32Array((alive.length * MOOD_BYTES) / 4)
+    lamps = new Uint32Array(lean.buffer)
+    buffers = {
+      vertices: ctx.buffer(vertices, STORAGE),
+      places: ctx.buffer(places, STORAGE),
+      moods: ctx.buffer(new Uint8Array(total.places * MOOD_BYTES), STORAGE),
+      indices: ctx.buffer(indices, INDEX),
     }
-    if (count) R.push(from, count)
+    placedBG = device.createBindGroup({
+      layout: placedBGL,
+      entries: ['vertices', 'places', 'moods'].map((name, binding) => ({
+        binding,
+        resource: { buffer: buffers[name] },
+      })),
+    })
   }
-  const drawGround = (p, planes) => {
+  const stir = ({ time, wind, lights }) => {
+    const lit = lights.flatMap(({ pos, radius, level }, k) =>
+      level > 0.004
+        ? { pos, bit: 1 << k, isLow: k < 7, reach: radius + PLANT_REACH }
+        : []
+    )
+    alive.forEach(({ x, y, z, sway, seed, id }, i) => {
+      const o = i * 4
+      const phase = time * 0.9 + seed * 40
+      lean[o] = wind[0] * sway * 0.0009 * (1 + 0.7 * Math.sin(phase))
+      lean[o + 1] = wind[2] * sway * 0.0009 * (1 + 0.7 * Math.sin(phase * 1.13))
+      lamps[o + 2] = id === 8 ? GREAT_TREE : 0
+      for (const { pos, bit, isLow, reach } of lit) {
+        const dy = y + 5 - pos[1]
+        if (isLow && dy > 2.8 + PLANT_REACH) continue
+        if ((x - pos[0]) ** 2 + dy ** 2 + (z - pos[2]) ** 2 < reach ** 2)
+          lamps[o + 2] |= bit
+      }
+    })
+    device.queue.writeBuffer(buffers.moods, 0, lean)
+  }
+  const track = ([x, , z]) => {
+    for (const block of land.blocks) {
+      const { lo, hi } = block
+      block.isTracked ||=
+        x > lo[0] - TRACK_REACH &&
+        x < hi[0] + TRACK_REACH &&
+        z > lo[2] - TRACK_REACH &&
+        z < hi[2] + TRACK_REACH
+    }
+  }
+  const drawStatic = (p, snow, things, view) => {
+    p.setPipeline(snow)
+    p.setBindGroup(1, pBG)
+    p.setVertexBuffer(0, tv)
+    p.setIndexBuffer(ti, 'uint32')
+    p.drawIndexed(land.whole.length)
+    p.setPipeline(things)
+    p.setBindGroup(1, placedBG)
+    p.setIndexBuffer(buffers.indices, 'uint32')
+    for (const it of items)
+      if (it.views.includes(view))
+        p.drawIndexed(it.n, it.count, it.from, 0, it.place)
+  }
+  const drawParts = (p, parts, planes) => {
     let from = 0
     let count = 0
-    for (const g of terrain.chunks) {
-      let out = g.hi[1] < 0
-      for (let k = 0; k < 4 && !out; k++) {
-        const q = planes[k]
-        out =
-          q[0] * g[q[0] > 0 ? 'hi' : 'lo'][0] +
-            q[1] * g[q[1] > 0 ? 'hi' : 'lo'][1] +
-            q[2] * g[q[2] > 0 ? 'hi' : 'lo'][2] +
-            q[3] <
-          0
-      }
-      if (out) {
+    for (const g of parts) {
+      if (g.item?.count === 0 || (!g.item?.moves && isOutside(planes, g)))
+        continue
+      const run = (g.block?.isTracked && g.tracked) || g
+      if (run.from === from + count) count += run.count
+      else {
         if (count) p.drawIndexed(count, 1, from)
-        count = 0
-      } else {
-        if (!count) from = g.from
-        count += g.count
+        from = run.from
+        count = run.count
       }
     }
     if (count) p.drawIndexed(count, 1, from)
   }
-  const seen = (view, planes) => {
-    const l = items.filter(i => i.views.includes(view))
-    for (const i of l) cull(i, planes)
-    return l
-  }
-  const drawItems = (p, list, mat) => {
-    for (const it of list) {
-      const r = mat === undefined ? null : it.ranges[mat]
-      const runs = it.runs
-      if (r === undefined || !it.n || !runs.length) continue
-      p.setVertexBuffer(0, it.vb)
-      p.setVertexBuffer(1, it.ib)
-      p.setIndexBuffer(it.xb, 'uint32')
-      for (let k = 0; k < runs.length; k += 2)
-        p.drawIndexed(r ? r[1] : it.n, runs[k + 1], r ? r[0] : 0, 0, runs[k])
-    }
+  const pipelineOf = (kind, look) => {
+    if (look === 'leaf') return leaf[kind]
+    return big[BIG.indexOf(look)] ?? mesh[kind]
   }
   return {
     moonProj,
     items,
-    add(m, instances, { views = 'mrst', label = '', foliage = false } = {}) {
-      let groups = null
-      if (instances.length > 24 && views) {
-        const cells = new Map()
-        const R0 = Math.hypot(
-          ...[0, 1, 2].map(d =>
-            Math.max(Math.abs(m.min[d]), Math.abs(m.max[d]))
-          )
-        )
-        for (const t of instances) {
-          const k = Math.floor(t.x / 36) + ',' + Math.floor(t.z / 36)
-          cells.has(k) ? cells.get(k).push(t) : cells.set(k, [t])
-        }
-        groups = []
-        let from = 0
-        for (const c of cells.values()) {
-          const mid = k =>
-            (Math.min(...c.map(t => t[k])) + Math.max(...c.map(t => t[k]))) / 2
-          const x = mid('x')
-          const y = mid('y')
-          const z = mid('z')
-          groups.push({
-            x,
-            y,
-            z,
-            from,
-            count: c.length,
-            r: Math.max(
-              ...c.map(
-                t => Math.hypot(t.x - x, t.y - y, t.z - z) + R0 * (t.s ?? 1)
-              )
-            ),
-          })
-          from += c.length
-        }
-        instances = [...cells.values()].flat()
-      }
-      const a = new Float32Array(instances.length * 8)
-      instances.forEach((t, k) =>
-        a.set(
-          [
-            t.x,
-            t.y,
-            t.z,
-            t.s ?? 1,
-            t.yaw ?? 0,
-            t.id ?? 0,
-            t.seed ?? 0,
-            t.sway ?? 0,
-          ],
-          k * 8
-        )
-      )
-      const attr = new Uint8Array(m.vertices)
-      const ranges = {}
-      let indices = m.indices
-      if (!foliage && views) {
-        const by = Object.fromEntries([...BIG, 'rest'].map(id => [id, []]))
-        for (let t = 0; t < indices.length; t += 3)
-          (by[attr[indices[t] * 20 + 16]] ?? by.rest).push(
-            indices[t],
-            indices[t + 1],
-            indices[t + 2]
-          )
-        indices = new Uint32Array(m.indexCount)
-        let at = 0
-        for (const [k, l] of Object.entries(by)) {
-          if (!l.length) continue
-          indices.set(l, at)
-          ranges[k] = [at, l.length]
-          at += l.length
-        }
-      }
+    add(
+      mesh,
+      instances,
+      { views = 'mrst', label = '', foliage = false, moves = false } = {}
+    ) {
+      const count = instances.length
+      const all = [0, mesh.indexCount]
+      const { indices, ranges } = foliage
+        ? { indices: mesh.indices, ranges: {} }
+        : sortByLook(mesh)
       const it = {
+        mesh,
+        indices: chooseLeads(indices, !foliage),
+        ranges: { ...ranges, all },
         label,
         foliage,
-        ranges,
-        groups,
-        vb: ctx.buffer(new Uint8Array(m.vertices), GPUBufferUsage.VERTEX),
-        xb: ctx.buffer(indices, GPUBufferUsage.INDEX),
-        ib: ctx.buffer(a, GPUBufferUsage.VERTEX),
-        n: m.indexCount,
-        count: instances.length,
+        moves,
         views,
-        data: a,
-        runs: [],
+        count,
+        placed: count,
+        n: mesh.indexCount,
+        vertex: total.vertices,
+        place: 0,
+        living: instances.map(({ x, y, z, sway = 0, seed = 0, id = 0 }) => ({
+          x,
+          y,
+          z,
+          sway,
+          seed,
+          id,
+        })),
+        from: total.indices,
+        corner: total.corners,
+        corners: mesh.vertexCount,
+        data: new Float32Array(count * PLACE_FLOATS),
+        update() {
+          if (buffers)
+            device.queue.writeBuffer(
+              buffers.places,
+              it.place * PLACE_BYTES,
+              it.data
+            )
+        },
+        reshape() {
+          if (buffers)
+            device.queue.writeBuffer(
+              buffers.vertices,
+              it.vertex * VERTEX_BYTES,
+              it.mesh.vertices
+            )
+        },
       }
-      it.update = () => device.queue.writeBuffer(it.ib, 0, a)
+      const whole = new Uint32Array(it.data.buffer)
+      instances.forEach((t, k) => {
+        const o = k * PLACE_FLOATS
+        it.data.set([t.x, t.y, t.z, t.s ?? 1], o)
+        const yaw = t.yaw ?? 0
+        it.data.set(
+          [Math.cos(yaw), Math.sin(yaw), t.id ?? 0, t.seed ?? 0],
+          o + 4
+        )
+        whole[o + 8] = it.vertex
+        whole[o + 9] = it.corner + k * it.corners
+      })
+      total.vertices += it.corners
+      total.places += count
+      total.indices += it.n
+      total.corners += it.corners * count
       items.push(it)
       return it
     },
     draw(pass, kind, state, vp, box = [-1, -1, 1, 1]) {
+      if (!lists) return
+      if (kind === 'main') {
+        stir(state)
+        if (state.bird.press > 0.3) track(state.bird.pos)
+        for (const it of items) if (it.moves && it.count) track(it.data)
+      }
       const planes = [
         [1, 0, -box[0]],
         [-1, 0, box[2]],
         [0, 1, -box[1]],
         [0, -1, box[3]],
-      ].map(([a, b, w]) => {
-        const q = [0, 1, 2, 3].map(
+      ].map(([a, b, w]) =>
+        [0, 1, 2, 3].map(
           c => w * vp[c * 4 + 3] + a * vp[c * 4] + b * vp[c * 4 + 1]
         )
-        const l = Math.hypot(q[0], q[1], q[2])
-        return q.map(v => v / l)
-      })
+      )
+      const { ground, groups, indices } = lists[kind]
+      pass.setIndexBuffer(indices, 'uint32')
       pass.setPipeline(ter[kind])
       pass.setBindGroup(1, pBG)
       pass.setVertexBuffer(0, tv)
-      pass.setIndexBuffer(ti, 'uint32')
-      drawGround(pass, planes)
-      const all = seen(kind === 'main' ? 'm' : 'r', planes)
-      const solid = all.filter(i => !i.foliage)
-      const plants = all.filter(i => i.foliage)
-      if (kind === 'refl') {
-        pass.setPipeline(mesh.refl)
-        drawItems(pass, solid)
-      } else {
-        BIG.forEach((id, k) => {
-          const l = solid.filter(i => i.ranges[id])
-          if (l.length) {
-            pass.setPipeline(big[k])
-            drawItems(pass, l, id)
-          }
-        })
-        pass.setPipeline(mesh.main)
-        drawItems(pass, solid, 'rest')
+      drawParts(pass, ground, planes)
+      pass.setBindGroup(1, placedBG)
+      for (const { look, parts } of groups) {
+        pass.setPipeline(pipelineOf(kind, look))
+        drawParts(pass, parts, planes)
       }
-      pass.setPipeline(leaf[kind])
-      drawItems(pass, plants)
     },
     bakeStatic(blankGroup) {
+      load()
+      stir(newState())
       const moon = ctx.texture(
         ctx.light ? 2048 : 4096,
         ctx.light ? 1408 : 2816,
@@ -935,13 +933,7 @@ export async function createScene(ctx, maps) {
         },
       })
       p.setBindGroup(0, blankGroup)
-      p.setBindGroup(1, pBG)
-      p.setPipeline(tMoon)
-      p.setVertexBuffer(0, tv)
-      p.setIndexBuffer(ti, 'uint32')
-      p.drawIndexed(terrain.i.length)
-      p.setPipeline(mMoon)
-      drawItems(p, seen('s'))
+      drawStatic(p, tMoon, mMoon, 's')
       p.end()
       p = e.beginRenderPass({
         colorAttachments: [
@@ -960,13 +952,7 @@ export async function createScene(ctx, maps) {
         },
       })
       p.setBindGroup(0, blankGroup)
-      p.setBindGroup(1, pBG)
-      p.setPipeline(tTop)
-      p.setVertexBuffer(0, tv)
-      p.setIndexBuffer(ti, 'uint32')
-      p.drawIndexed(terrain.i.length)
-      p.setPipeline(mTop)
-      drawItems(p, seen('t'))
+      drawStatic(p, tTop, mTop, 't')
       p.end()
       const K = ctx.light ? 4 : 8
       const calm = ctx.texture(
@@ -1027,81 +1013,59 @@ export async function createScene(ctx, maps) {
         raw.destroy()
         dz.destroy()
       })
-      return { moon, occ, calm }
+      const smooth = ctx.buffer(land.smooth, INDEX)
+      const listed = findSeen(ctx, {
+        layout: placedBGL,
+        placed: { group: placedBG, indices: buffers.indices, stir },
+        ground: {
+          layout: TL,
+          vertices: tv,
+          indices: smooth,
+          count: land.smooth.length,
+        },
+        items: items.filter(it => !it.moves),
+        corners: total.corners,
+      })
+        .catch(() => ({ main: () => true, refl: () => true }))
+        .then(({ main, refl }) => {
+          const list = (view, looks, isSeen) => {
+            const here = items.filter(it => it.views.includes(view))
+            const { indices, ...rest } = listShown(land, here, looks, isSeen)
+            return { ...rest, indices: ctx.buffer(indices, INDEX) }
+          }
+          lists = {
+            main: list('m', [...BIG, 'rest'], main),
+            refl: list('r', ['all'], refl),
+          }
+          buffers.indices.destroy()
+          smooth.destroy()
+          ti.destroy()
+          for (const it of items) {
+            it.indices = null
+            if (!it.moves) it.mesh = null
+          }
+        })
+      return { moon, occ, calm, listed }
     },
   }
 }
 
-function buildTerrain() {
-  const N = 440
-  const M = 400
-  const map = (u, a, b, p) =>
-    Math.sign(u) * (a * Math.abs(u) + b * Math.abs(u) ** p)
-  const v = new ArrayBuffer((N + 1) * (M + 1) * 16)
-  const f = new Float32Array(v)
-  const s = new Int8Array(v)
-  const H = new Float32Array((N + 1) * (M + 1))
-  const X = i => map((i / N) * 2 - 1, 78, 520, 5)
-  const Z = j => {
-    const t = j / M
-    return t > 0.72
-      ? -14 + ((t - 0.72) / 0.28) * 92
-      : -14 - map((0.72 - t) / 0.72, 118, 560, 4)
+function sortByLook({ vertices, indices }) {
+  const looks = new Uint8Array(vertices)
+  const lookOf = q => looks[indices[q] * VERTEX_BYTES + 16]
+  const ranges = {}
+  const sorted = new Uint32Array(indices.length)
+  let at = 0
+  for (const look of [...BIG, 'rest']) {
+    const from = at
+    for (let q = 0; q < indices.length; q += 3) {
+      const id = lookOf(q)
+      if (look === 'rest' ? BIG.includes(id) : id !== look) continue
+      sorted[at++] = indices[q]
+      sorted[at++] = indices[q + 1]
+      sorted[at++] = indices[q + 2]
+    }
+    ranges[look] = [from, at]
   }
-  for (let j = 0; j <= M; j++)
-    for (let i = 0; i <= N; i++) {
-      const k = j * (N + 1) + i
-      const x = X(i)
-      const z = Z(j)
-      H[k] = terrainH(x, z)
-      f[k * 4] = x
-      f[k * 4 + 1] = H[k]
-      f[k * 4 + 2] = z
-    }
-  for (let j = 0; j <= M; j++)
-    for (let i = 0; i <= N; i++) {
-      const k = j * (N + 1) + i
-      const i0 = Math.max(0, i - 1)
-      const i1 = Math.min(N, i + 1)
-      const j0 = Math.max(0, j - 1)
-      const j1 = Math.min(M, j + 1)
-      const W = N + 1
-      const nx = -(H[j * W + i1] - H[j * W + i0]) / (X(i1) - X(i0))
-      const nz = -(H[j1 * W + i] - H[j0 * W + i]) / (Z(j1) - Z(j0))
-      const l = Math.hypot(nx, 1, nz)
-      s[k * 16 + 12] = (nx / l) * 127
-      s[k * 16 + 13] = 127 / l
-      s[k * 16 + 14] = (nz / l) * 127
-    }
-  const C = 20
-  const I = new Uint32Array(N * M * 6)
-  const chunks = []
-  let q = 0
-  for (let J = M - C; J >= 0; J -= C)
-    for (let L = 0; L < N; L += C) {
-      const from = q
-      const lo = [1e9, 1e9, 1e9]
-      const hi = [-1e9, -1e9, -1e9]
-      for (let j = J; j <= J + C; j++)
-        for (let i = L; i <= L + C; i++)
-          for (let c = 0; c < 3; c++) {
-            const x = f[(j * (N + 1) + i) * 4 + c]
-            if (x < lo[c]) lo[c] = x
-            if (x > hi[c]) hi[c] = x
-          }
-      for (let s = L; s < L + C; s += 10)
-        for (let j = J; j < J + C; j++)
-          for (let i = s; i < s + 10; i++) {
-            const a = j * (N + 1) + i
-            const b = a + 1
-            const c = a + N + 1
-            const d = c + 1
-            I.set([a, c, b, b, c, d], q)
-            q += 6
-          }
-      lo[1] -= 0.6
-      hi[1] += 0.2
-      chunks.push({ from, count: q - from, lo, hi })
-    }
-  return { v: new Uint8Array(v), i: I, chunks }
+  return { indices: sorted, ranges }
 }

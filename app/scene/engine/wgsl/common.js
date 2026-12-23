@@ -145,10 +145,6 @@ fn viewDist(depth: f32) -> f32 {
   return F.near / max(depth, 1e-7);
 }
 
-fn terrainY(xz: vec2f) -> f32 {
-  return textureSampleLevel(tTerrain, sClamp, mapUV(xz), 0.0).r;
-}
-
 fn occY(xz: vec2f) -> f32 {
   return textureSampleLevel(tOcc, sClamp, mapUV(xz), 0.0).r;
 }
@@ -183,9 +179,9 @@ fn moonShadow(p: vec3f, n: vec3f) -> f32 {
   return s / 9.0;
 }
 
-fn lampMask(p: vec3f, margin: f32) -> u32 {
+fn lampMask(p: vec3f) -> u32 {
   var m = 0u;
-  ${Array.from({ length: 12 }, (_, k) => `{ let L = F.lights[${k}]; let d = p - L.pos; let r = L.radius + margin; m |= select(0u, ${1 << k}u, L.level > 0.004 && dot(d, d) < r * r${k < 7 ? ' && d.y < 2.8 + margin' : ''}); }`).join('\n  ')}
+  ${Array.from({ length: 12 }, (_, k) => `{ let L = F.lights[${k}]; let d = p - L.pos; m |= select(0u, ${1 << k}u, L.level > 0.004 && dot(d, d) < L.radius * L.radius${k < 7 ? ' && d.y < 2.8' : ''}); }`).join('\n  ')}
   return m;
 }
 

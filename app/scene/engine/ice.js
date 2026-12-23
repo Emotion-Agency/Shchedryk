@@ -1,5 +1,5 @@
 import { MATERIALS } from './wgsl/materials.js'
-import { LAKE } from './world.js'
+import { LAKE, lakeD } from './world.js'
 
 const X0 = LAKE.x - LAKE.rx - 8
 const Z0 = LAKE.z - LAKE.rz - 6
@@ -8,6 +8,20 @@ const SZ = (LAKE.rz + 6) * 2
 const CW = 2048
 const CH = Math.round((CW * SZ) / SX)
 const AREA = `vec4f(${[X0, Z0, SX, SZ].map(v => v.toFixed(2)).join(', ')})`
+
+const shoreline = (corners, beyond) =>
+  Array.from({ length: corners }, (_, k) => {
+    const a = (k / corners) * Math.PI * 2
+    const dx = Math.cos(a) * LAKE.rx
+    const dz = Math.sin(a) * LAKE.rz
+    const r = 1 + (beyond - lakeD(LAKE.x + dx, LAKE.z + dz)) / 17
+    return [LAKE.x + dx * r, LAKE.z + dz * r]
+  })
+
+const zigzag = l => l.map((_, i) => l.at(i % 2 ? (i + 1) / 2 : -i / 2))
+
+const SHEET = zigzag(shoreline(16, 5))
+const BARE = shoreline(40, 3)
 
 const CRACKS = `
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -57,6 +71,8 @@ const WGSL = `
 @group(1) @binding(0) var tRefl: texture_2d<f32>;
 @group(1) @binding(1) var tCrack: texture_2d<f32>;
 
+const SHEET = array(${SHEET.map(p => `vec2f(${p.map(v => v.toFixed(2)).join(', ')})`).join(', ')});
+
 struct O {
   @builtin(position) pos: vec4f,
   @location(0) wp: vec3f
@@ -64,25 +80,26 @@ struct O {
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> O {
   var o: O;
-  let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
-  o.wp = vec3f(${LAKE.x.toFixed(1)} + q.x * ${(LAKE.rx + 8).toFixed(1)}, 0.0, ${LAKE.z.toFixed(1)} + q.y * ${(LAKE.rz + 6).toFixed(1)});
+  let q = SHEET[i];
+  o.wp = vec3f(q.x, 0.0, q.y);
   o.pos = F.viewProj * vec4f(o.wp, 1.0);
   return o;
 }
 
-@fragment fn fs(i: O) -> @location(0) vec4f {
-  let P = i.wp;
-  let shore = textureSampleLevel(tTerrain, sClamp, mapUV(P.xz), 0.0).a;
-  if (shore > 6.0) {
-    discard;
+fn mirrored(uv: vec2f, rough: f32) -> vec3f {
+  var c = vec3f(0.0);
+  var w = 0.0;
+  for (var k = -2; k <= 2; k++) {
+    let a = exp(-f32(k * k) * 0.45);
+    c += a * textureSampleLevel(tRefl, sClamp, uv + vec2f(0.0, f32(k) * rough * 0.017), rough * 3.6).rgb;
+    w += a;
   }
-  let lamps = lampMask(P, 0.0);
-  let V0 = F.camPos - P;
-  let V = normalize(V0);
-  let dist = length(V0);
+  return c / w;
+}
+
+fn bareIce(P: vec3f, V: vec3f, dist: f32, at: vec2f, heat: f32, lamps: u32) -> vec3f {
   let nz = textureSample(tNoise, sWrap, P.xz * 0.035);
   let nf = textureSample(tNoise, sWrap, P.xz * 0.31);
-  let df = textureSampleLevel(tDeform, sClamp, mapUV(P.xz), 0.0);
   let A = ${AREA};
   let cr = textureSampleLevel(tCrack, sClamp, (P.xz - A.xy) / A.zw, 0.0).rg;
   let aa = dist * 0.0011;
@@ -90,26 +107,10 @@ struct O {
   let k2 = smoothstep(0.02 + aa * 2.0, 0.0, cr.g) * smoothstep(0.52, 0.7, nz.g) * 0.6;
   let crack = max(k1, k2);
   let veil = smoothstep(0.35, 0.0, cr.r) * 0.10 * nf.g;
-  let streak = textureSample(tNoise, sWrap, P.xz * vec2f(0.018, 0.060) + 0.2).g;
-  let sn = sat(smoothstep(-3.4, -0.4, shore + (streak - 0.5) * 5.0)
-    + smoothstep(0.60, 0.80, streak) * 0.85) * (1.0 - sat(df.r * 9.0));
-  var n = vec3f(0.0, 1.0, 0.0);
   let wob = (vec2f(textureSample(tNoise, sWrap, P.xz * 0.11).g,
     textureSample(tNoise, sWrap, P.zx * 0.11 + 0.3).g) - 0.5) * 0.05;
-  n = normalize(n + vec3f(wob.x, 0.0, wob.y) + vec3f(crack * 0.05, 0.0, 0.0));
-  let uv = i.pos.xy / F.res;
-  let rough = sat(0.16 + 0.5 * nf.g * nf.g + veil + df.g * 0.3);
-  let off = vec2f(wob.x, wob.y) * vec2f(0.55, 1.2) / max(1.0, dist * 0.02);
-  let lod = rough * 3.6;
-  var r = vec3f(0.0);
-  var tw = 0.0;
-  for (var k = -2; k <= 2; k++) {
-    let a = exp(-f32(k * k) * 0.45);
-    r += textureSampleLevel(tRefl, sClamp, uv + off + vec2f(0.0, f32(k) * rough * 0.017), lod).rgb
-      * a;
-    tw += a;
-  }
-  r /= tw;
+  let n = normalize(vec3f(wob.x + crack * 0.05, 1.0, wob.y));
+  let rough = sat(0.16 + 0.5 * nf.g * nf.g + veil + heat * 0.3);
   let fr = 0.045 + 0.955 * pow(1.0 - sat(dot(V, n)), 4.2);
   var s: Surf;
   s.alb = mix(vec3f(0.012, 0.040, 0.060), vec3f(0.050, 0.120, 0.150), nz.g)
@@ -122,10 +123,27 @@ struct O {
   s.snow = 0.0;
   let b = F.birdPos - P;
   let glow = F.birdCol * F.birdLevel * 1.6 / (dot(b, b) + 4.0) * vec3f(0.55, 0.9, 1.0);
-  s.emi = glow * (0.25 + 1.6 * crack + veil * 3.0) + F.birdCol * df.g * df.g * 2.2;
+  s.emi = glow * (0.25 + 1.6 * crack + veil * 3.0) + F.birdCol * heat * heat * 2.2;
+  let uv = at + wob * vec2f(0.55, 1.2) / max(1.0, dist * 0.02);
+  return shade(s, P, vec3f(0.0, 1.0, 0.0), V, lamps) * (1.0 - fr)
+    + mirrored(uv, rough) * fr * (1.0 - crack * 0.5);
+}
+
+@fragment fn fs(i: O) -> @location(0) vec4f {
+  let P = i.wp;
+  let map = mapUV(P.xz);
+  let shore = textureSampleLevel(tTerrain, sClamp, map, 0.0).a;
+  let df = textureSampleLevel(tDeform, sClamp, map, 0.0);
+  let streak = textureSample(tNoise, sWrap, P.xz * vec2f(0.018, 0.060) + 0.2).g;
+  let sn = sat(smoothstep(-3.4, -0.4, shore + (streak - 0.5) * 5.0)
+    + smoothstep(0.60, 0.80, streak) * 0.85) * (1.0 - sat(df.r * 9.0));
+  let lamps = lampMask(P);
+  let V0 = F.camPos - P;
+  let V = normalize(V0);
+  let dist = length(V0);
   var c = vec3f(0.0);
   if (sn < 0.8) {
-    c = shade(s, P, vec3f(0.0, 1.0, 0.0), V, lamps) * (1.0 - fr) + r * fr * (1.0 - crack * 0.5);
+    c = bareIce(P, V, dist, i.pos.xy / F.res, df.g, lamps);
   }
   if (sn > 0.003) {
     let q = snowSurf(P, vec3f(0.0, 1.0, 0.0), 1.0);
@@ -154,24 +172,14 @@ const DOWN = `
 }`
 
 export function lakeWindow(vp) {
-  let x0 = 1
-  let y0 = 1
-  let x1 = -1
-  let y1 = -1
+  let x0 = Infinity
+  let y0 = Infinity
+  let x1 = -Infinity
+  let y1 = -Infinity
   const near = 0.3
-  const P = []
-  for (let k = 0; k < 40; k++) {
-    const a = (k / 40) * Math.PI * 2
-    const x = LAKE.x + Math.cos(a) * (LAKE.rx + 8) * 1.42
-    const z = LAKE.z + Math.sin(a) * (LAKE.rz + 6) * 1.42
-    const X = Math.max(X0, Math.min(X0 + SX, x))
-    const Z = Math.max(Z0, Math.min(Z0 + SZ, z))
-    P.push([
-      vp[0] * X + vp[8] * Z + vp[12],
-      vp[1] * X + vp[9] * Z + vp[13],
-      vp[3] * X + vp[11] * Z + vp[15],
-    ])
-  }
+  const P = BARE.map(([x, z]) =>
+    [0, 1, 3].map(r => vp[r] * x + vp[8 + r] * z + vp[12 + r])
+  )
   const put = p => {
     const x = p[0] / p[2]
     const y = p[1] / p[2]
@@ -189,7 +197,7 @@ export function lakeWindow(vp) {
     }
   })
   if (x1 < -1 || x0 > 1 || y1 < -1 || y0 > 1 || x1 <= x0) return null
-  const m = [0.14, 0.24]
+  const m = [0.06, 0.11]
   return [
     Math.max(-1, x0 - m[0]),
     Math.max(-1, y0 - m[1]),
@@ -267,6 +275,7 @@ export async function createIce(ctx) {
       lv = []
       for (let i = 1; i < T.refl.tex.mipLevelCount; i++)
         lv.push({
+          size: [T.refl.tex.width >> i, T.refl.tex.height >> i],
           out: T.refl.tex.createView({ baseMipLevel: i, mipLevelCount: 1 }),
           bg: device.createBindGroup({
             layout: down.getBindGroupLayout(0),
@@ -283,8 +292,12 @@ export async function createIce(ctx) {
           }),
         })
     },
-    mips(enc) {
-      for (const l of lv) {
+    mips(enc, box) {
+      lv.forEach((l, i) => {
+        const from = [0, 1].map(c => Math.max(0, (box[c] >> (i + 1)) - 2))
+        const to = [0, 1].map(c =>
+          Math.min(l.size[c], (box[c + 2] >> (i + 1)) + 3)
+        )
         const p = enc.beginRenderPass({
           colorAttachments: [
             {
@@ -295,16 +308,17 @@ export async function createIce(ctx) {
             },
           ],
         })
+        p.setScissorRect(...from, to[0] - from[0], to[1] - from[1])
         p.setPipeline(down)
         p.setBindGroup(0, l.bg)
         p.draw(3)
         p.end()
-      }
+      })
     },
     draw(p) {
       p.setPipeline(pipe.main)
       p.setBindGroup(1, bg)
-      p.draw(4)
+      p.draw(SHEET.length)
     },
   }
 }

@@ -3,6 +3,58 @@ import { FRAME_BYTES } from './wgsl/common.js'
 
 const N = 1024
 
+const COPY = `
+@group(0) @binding(0) var occ: texture_2d<f32>;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) f32 {
+  return textureLoad(occ, min(vec2u(p.xy), textureDimensions(occ) - 1u), 0).r;
+}`
+
+async function createHeights(ctx) {
+  const { device } = ctx
+  const side = ctx.light ? 1024 : 2048
+  const format = 'r16float'
+  const module = device.createShaderModule({ label: 'heights', code: COPY })
+  const pipe = await device.createRenderPipelineAsync({
+    label: 'heights',
+    layout: 'auto',
+    vertex: { module },
+    fragment: { module, targets: [{ format }] },
+  })
+  const view = ctx
+    .texture(
+      side,
+      side,
+      format,
+      GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+    )
+    .createView()
+  return {
+    view,
+    copy(occView) {
+      const enc = device.createCommandEncoder()
+      const p = enc.beginRenderPass({
+        colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
+      })
+      p.setPipeline(pipe)
+      p.setBindGroup(
+        0,
+        device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: occView }],
+        })
+      )
+      p.draw(3)
+      p.end()
+      device.queue.submit([enc.finish()])
+    },
+  }
+}
+
 export async function createBirdShadow(ctx) {
   const { device } = ctx
   const C = GPUShaderStage.COMPUTE
@@ -67,10 +119,13 @@ fn outside(q: vec4f, x: f32, z: f32) -> bool {
   textureStore(dst, g.xy, o);
 }`,
   })
-  const pipe = await device.createComputePipelineAsync({
-    layout: device.createPipelineLayout({ bindGroupLayouts: [own] }),
-    compute: { module, entryPoint: 'main' },
-  })
+  const [pipe, heights] = await Promise.all([
+    device.createComputePipelineAsync({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [own] }),
+      compute: { module, entryPoint: 'main' },
+    }),
+    createHeights(ctx),
+  ])
   const map = ctx.texture(
     N,
     N,
@@ -83,12 +138,13 @@ fn outside(q: vec4f, x: f32, z: f32) -> bool {
     map,
     view,
     bind(ubo, occView) {
+      heights.copy(occView)
       bg = device.createBindGroup({
         layout: own,
         entries: [
           { binding: 0, resource: { buffer: ubo } },
           { binding: 1, resource: ctx.sClamp },
-          { binding: 2, resource: occView },
+          { binding: 2, resource: heights.view },
           { binding: 3, resource: view },
         ],
       })

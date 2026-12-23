@@ -105,7 +105,7 @@ export const createShow = async ({
   const tree = addGreatTree(scene)
   await step('Freezing the lake')
 
-  renderer.bake()
+  const worldReady = renderer.bake()
   const [deform, sky, swallow, snow, fireworks, beacons] = await modules
   renderer.setMap('deform', deform.map)
   await step('Calling the swallow')
@@ -211,6 +211,7 @@ export const createShow = async ({
   }
 
   const warmUp = async () => {
+    await worldReady
     for (let i = 1; i <= WARM_UP_FRAMES; i++) {
       frame(1 / 30)
       if (i % FRAMES_PER_BREAK) continue

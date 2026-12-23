@@ -933,7 +933,6 @@ export function addGreatTree(scene) {
       [1, 0, 0],
       [0, 0, 1],
       [-1, 0, 0],
-      [0, 0, -1],
       [0, 1, 0],
     ])
       put(
@@ -949,11 +948,7 @@ export function addGreatTree(scene) {
         0,
         aux
       )
-    for (let i = 0; i < 4; i++) {
-      const A = k0 + 1 + i
-      const B = k0 + 1 + ((i + 1) % 4)
-      g.i.push(k0, A, B, k0 + 5, B, A)
-    }
+    for (const A of [k0 + 1, k0 + 2]) g.i.push(k0, A, A + 1, k0 + 4, A + 1, A)
   })
   sets.forEach((g, k) =>
     scene.add(g.build(), place(0.07 + k * 0.193), {

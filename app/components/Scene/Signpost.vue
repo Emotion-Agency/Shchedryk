@@ -97,5 +97,6 @@ defineExpose({ draw })
   stroke-width: 2.6;
   stroke-linecap: round;
   stroke-linejoin: round;
+  will-change: transform;
 }
 </style>

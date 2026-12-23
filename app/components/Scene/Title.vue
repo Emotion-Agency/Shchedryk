@@ -67,19 +67,26 @@ const barStyle = computed(() => ({
   padding: 0 rem(24);
   pointer-events: none;
   text-align: center;
+
+  &.is-gone {
+    visibility: hidden;
+    transition: visibility 0s 1s;
+  }
+}
+
+.scene-title__body,
+.scene-title__line,
+.scene-title__keys {
   transition:
     opacity 0.9s ease,
     transform 1.2s cubic-bezier(0.3, 0, 0.2, 1);
+}
 
-  &.is-gone {
-    opacity: 0;
-    transform: translateY(rem(-26));
-    visibility: hidden;
-    transition:
-      opacity 0.9s ease,
-      transform 1.2s cubic-bezier(0.3, 0, 0.2, 1),
-      visibility 0s 1s;
-  }
+.is-gone .scene-title__body,
+.is-gone .scene-title__line,
+.is-gone .scene-title__keys {
+  opacity: 0;
+  transform: translateY(rem(-26));
 }
 
 .scene-title__body {

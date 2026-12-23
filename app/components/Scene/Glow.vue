@@ -55,7 +55,9 @@ useTick((_seconds, deltaMs) => {
   if (!glow) return
   const deltaSeconds = Math.min(deltaMs / 1000, LONGEST_STEP_SECONDS)
   secondsLeft = isShown ? FADE_SECONDS : secondsLeft - deltaSeconds
-  if (secondsLeft > 0) glow.draw(deltaSeconds, isCalm.value)
+  if (secondsLeft > 0) return glow.draw(deltaSeconds, isCalm.value)
+  glow.destroy()
+  glow = null
 })
 
 onBeforeUnmount(() => glow?.destroy())

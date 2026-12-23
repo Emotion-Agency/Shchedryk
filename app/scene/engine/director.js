@@ -536,15 +536,13 @@ export function createDirector({
       if (carolers.steps)
         for (const s of carolers.steps())
           deform.stamp(s, s, { radius: 0.2, depth: 0.14, rim: 0.03 })
-      church.swing(
-        S,
-        damp(
-          church.amount ?? 0,
-          awake[7] ? (phase === 'finale' ? 1 : 0.45) : 0,
-          1,
-          dt
-        )
+      const swing = damp(
+        church.amount ?? 0,
+        awake[7] ? (phase === 'finale' ? 1 : 0.45) : 0,
+        1,
+        dt
       )
+      if (swing) church.swing(S, swing)
       D.camera(dt, idle)
       const sp = clamp(v3.len(B.vel) / 24)
       audio.bird(

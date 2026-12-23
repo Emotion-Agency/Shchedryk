@@ -1,4 +1,4 @@
-import { GLOW } from './wgsl/glow.js'
+import { GLOW, NOISE_CELLS } from './wgsl/glow.js'
 
 const MAX_PIXEL_RATIO = 2
 const NUMBERS = 20
@@ -18,6 +18,41 @@ const BLEND = {
 const follow = (from, to, speed, seconds) =>
   to + (from - to) * Math.exp(-speed * seconds)
 
+const fract = x => x - Math.floor(x)
+
+const bakeNoise = () => {
+  const values = new Uint8ClampedArray(NOISE_CELLS ** 3)
+  const shares = Array.from({ length: NOISE_CELLS }, (_, i) =>
+    fract((i < NOISE_CELLS / 2 ? i : i - NOISE_CELLS) * 0.1031)
+  )
+  let cell = 0
+  for (const z of shares)
+    for (const y of shares)
+      for (const x of shares) {
+        const stir = x * (z + 31.32) + y * (y + 31.32) + z * (x + 31.32)
+        values[cell++] = fract((x + y + 2 * stir) * (z + stir)) * 255
+      }
+  return values
+}
+
+const createNoise = device => {
+  const size = [NOISE_CELLS, NOISE_CELLS, NOISE_CELLS]
+  const texture = device.createTexture({
+    label: 'glow noise',
+    size,
+    dimension: '3d',
+    format: 'r8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  })
+  device.queue.writeTexture(
+    { texture },
+    bakeNoise(),
+    { bytesPerRow: NOISE_CELLS, rowsPerImage: NOISE_CELLS },
+    size
+  )
+  return texture
+}
+
 export const createGlow = async (device, canvas, button) => {
   const context = canvas.getContext('webgpu')
   if (!context) throw new Error('no-webgpu')
@@ -32,6 +67,12 @@ export const createGlow = async (device, canvas, button) => {
         visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
         buffer: {},
       },
+      {
+        binding: 1,
+        visibility: GPUShaderStage.FRAGMENT,
+        texture: { viewDimension: '3d' },
+      },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
     ],
   })
   const layout = device.createPipelineLayout({ bindGroupLayouts: [group] })
@@ -57,9 +98,21 @@ export const createGlow = async (device, canvas, button) => {
     size: numbers.byteLength,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   })
+  const noise = createNoise(device)
+  const sampler = device.createSampler({
+    addressModeU: 'repeat',
+    addressModeV: 'repeat',
+    addressModeW: 'repeat',
+    magFilter: 'linear',
+    minFilter: 'linear',
+  })
   const bindings = device.createBindGroup({
     layout: group,
-    entries: [{ binding: 0, resource: { buffer: uniforms } }],
+    entries: [
+      { binding: 0, resource: { buffer: uniforms } },
+      { binding: 1, resource: noise.createView() },
+      { binding: 2, resource: sampler },
+    ],
   })
 
   const pointer = { x: FAR_AWAY_PX, y: FAR_AWAY_PX }
@@ -179,6 +232,7 @@ export const createGlow = async (device, canvas, button) => {
     destroy: () => {
       sizeObserver.disconnect()
       uniforms.destroy()
+      noise.destroy()
       context.unconfigure()
     },
   }

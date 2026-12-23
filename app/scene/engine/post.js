@@ -20,6 +20,26 @@ fn airlight(l: vec3f, rd: vec3f, T: f32, s: f32) -> f32 {
   return atan2(T * h, h * h - b * (T - b)) / h;
 }
 
+fn moonlight(c: vec3f) -> f32 {
+  let uv = c.xy * vec2f(0.5, -0.5) + 0.5;
+  if (any(uv <= vec2f(0.0)) || any(uv >= vec2f(1.0))) {
+    return 1.0;
+  }
+  let z = c.z - 0.001;
+  let calm = textureLoad(tCalm, vec2i(uv * vec2f(textureDimensions(tCalm))), 0).xy;
+  if (z <= calm.x) {
+    return 1.0;
+  }
+  if (z > calm.y) {
+    return 0.0;
+  }
+  return textureSampleCompareLevel(tMoon, sCmp, uv, z);
+}
+
+fn reach(f: f32) -> f32 {
+  return f * (0.35 + 0.65 * f);
+}
+
 struct VO {
   @location(0) c: vec4f,
   @location(1) z: f32
@@ -33,30 +53,24 @@ struct VO {
   let far = min(viewDist(z) / max(dot(rd, fwd), 0.1), 170.0);
   let j = ign(p.xy, F.frameIdx);
   let N = 13;
+  let span = 1.0 / f32(N);
   var sc = vec3f(0.0);
   var tr = 1.0;
-  var mean = 0.0;
   let cm = dot(rd, F.moonDir);
   let pm = phase(cm, 0.62) * 0.8 + 0.035;
-  var last = 0.0;
+  let moonFrom = (F.moonProj * vec4f(F.camPos, 1.0)).xyz;
+  let moonStep = (F.moonProj * vec4f(rd, 0.0)).xyz;
   for (var i = 0; i < N; i++) {
     let f = (f32(i) + j) / f32(N);
-    let t = far * f * (0.35 + 0.65 * f);
-    let dt = t - last;
-    last = t;
+    let t = far * reach(f);
+    let dt = t - far * reach(max(f - span, 0.0));
     let q = F.camPos + rd * t;
     let g = max(q.y, 0.0);
     let drift = textureSampleLevel(tNoise, sWrap,
       q.xz * 0.011 + F.wind.xz * F.time * 0.006 + q.y * 0.013, 0.0).g;
     let dens = F.fogDensity * (0.25 * exp(-g * 0.045)
       + 2.6 * exp(-g * 0.16) * smoothstep(0.25, 0.8, drift));
-    mean += dens * dt;
-    let c = F.moonProj * vec4f(q, 1.0);
-    let mu = c.xy * vec2f(0.5, -0.5) + 0.5;
-    var ms = 1.0;
-    if (all(mu > vec2f(0.0)) && all(mu < vec2f(1.0))) {
-      ms = textureSampleCompareLevel(tMoon, sCmp, mu, c.z - 0.001);
-    }
+    let ms = moonlight(moonFrom + moonStep * t);
     let e = exp(-dens * dt);
     sc += tr * (1.0 - e) * (F.ambSky * 0.28 + F.moonCol * ms * pm * 3.2) * 3.0;
     tr *= e;
@@ -113,9 +127,11 @@ struct VO {
   return VO(o, min(viewDist(z), 900.0));
 }`
 
-const BLOOM = `${FS}
+const BLOOM = `
 @group(0) @binding(0) var t: texture_2d<f32>;
 @group(0) @binding(1) var s: sampler;
+@group(0) @binding(2) var dst: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(3) var tFine: texture_2d<f32>;
 
 fn S(u: vec2f) -> vec3f {
   return min(textureSampleLevel(t, s, u, 0.0).rgb, vec3f(60.0));
@@ -152,24 +168,25 @@ fn tap13(u: vec2f, d: vec2f, first: bool) -> vec3f {
   return (q0 * w0 + q1 * w1 + q2 * w2 + q3 * w3 + q4 * w4) / (w0 + w1 + w2 + w3 + w4);
 }
 
-@fragment fn first(@builtin(position) p: vec4f) -> @location(0) vec4f {
+@compute @workgroup_size(8, 8) fn first(@builtin(global_invocation_id) id: vec3u) {
   let d = 1.0 / vec2f(textureDimensions(t));
-  return vec4f(tap13(p.xy * 2.0 * d, d, true), 1.0);
+  textureStore(dst, id.xy, vec4f(tap13((vec2f(id.xy) * 2.0 + 1.0) * d, d, true), 1.0));
 }
 
-@fragment fn down(@builtin(position) p: vec4f) -> @location(0) vec4f {
+@compute @workgroup_size(8, 8) fn down(@builtin(global_invocation_id) id: vec3u) {
   let d = 1.0 / vec2f(textureDimensions(t));
-  return vec4f(tap13(p.xy * 2.0 * d, d, false), 1.0);
+  textureStore(dst, id.xy, vec4f(tap13((vec2f(id.xy) * 2.0 + 1.0) * d, d, false), 1.0));
 }
 
-@fragment fn up(@builtin(position) p: vec4f) -> @location(0) vec4f {
+@compute @workgroup_size(8, 8) fn up(@builtin(global_invocation_id) id: vec3u) {
   let d = 1.0 / vec2f(textureDimensions(t));
-  let u = p.xy * 0.5 * d;
-  var c = S(u) * 4.0;
-  c += (S(u + d * vec2f(1.0, 0.0)) + S(u - d * vec2f(1.0, 0.0)) + S(u + d * vec2f(0.0, 1.0))
-    + S(u - d * vec2f(0.0, 1.0))) * 2.0 + S(u + d) + S(u - d) + S(u + d * vec2f(1.0, -1.0))
-    + S(u + d * vec2f(-1.0, 1.0));
-  return vec4f(c / 16.0, 0.62);
+  let u = (vec2f(id.xy) * 0.5 + 0.25) * d;
+  let side = (1.0 - 2.0 * vec2f(id.xy % 2u)) * d;
+  let a = u - side * 0.916667;
+  let b = u + side * 0.55;
+  let tent = S(a) * 0.140625 + (S(vec2f(b.x, a.y)) + S(vec2f(a.x, b.y))) * 0.234375
+    + S(b) * 0.390625;
+  textureStore(dst, id.xy, vec4f(textureLoad(tFine, id.xy, 0).rgb + tent * 0.62, 1.0));
 }`
 
 const LENS = Array.from({ length: 13 }, (_, k) => {
@@ -275,39 +292,39 @@ export async function createPost(ctx, format) {
       { binding: 5, visibility: F, texture: {} },
     ],
   })
+  const C = GPUShaderStage.COMPUTE
   const blL = device.createBindGroupLayout({
     entries: [
-      { binding: 0, visibility: F, texture: {} },
-      { binding: 1, visibility: F, sampler: {} },
+      { binding: 0, visibility: C, texture: {} },
+      { binding: 1, visibility: C, sampler: {} },
+      { binding: 2, visibility: C, storageTexture: { format: 'rgba16float' } },
+      { binding: 3, visibility: C, texture: {} },
     ],
   })
-  const full = (module, layouts, fmt, entryPoint, blend, extra = []) =>
+  const full = (module, layouts, fmt, entryPoint, extra = []) =>
     device.createRenderPipelineAsync({
       layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
       vertex: { module, entryPoint: 'vs' },
       fragment: {
         module,
         entryPoint,
-        targets: [{ format: fmt, blend }, ...extra],
+        targets: [{ format: fmt }, ...extra],
       },
     })
   const bm = device.createShaderModule({ code: BLOOM })
-  const mixUp = {
-    color: { srcFactor: 'src-alpha', dstFactor: 'one' },
-    alpha: { srcFactor: 'zero', dstFactor: 'one' },
-  }
+  const bloomL = device.createPipelineLayout({ bindGroupLayouts: [blL] })
+  const bloom = entryPoint =>
+    device.createComputePipelineAsync({
+      layout: bloomL,
+      compute: { module: bm, entryPoint },
+    })
   const [pVol, pFirst, pDown, pUp, pGrade] = await Promise.all([
-    full(
-      ctx.shader(VOL, 'volumetric'),
-      [ctx.frameBGL, volL],
-      ctx.HDR,
-      'fs',
-      undefined,
-      [{ format: 'r16float' }]
-    ),
-    full(bm, [blL], 'rgba16float', 'first'),
-    full(bm, [blL], 'rgba16float', 'down'),
-    full(bm, [blL], 'rgba16float', 'up', mixUp),
+    full(ctx.shader(VOL, 'volumetric'), [ctx.frameBGL, volL], ctx.HDR, 'fs', [
+      { format: 'r16float' },
+    ]),
+    bloom('first'),
+    bloom('down'),
+    bloom('up'),
     full(ctx.shader(GRADE, 'grade'), [ctx.frameBGL, grL], format, 'fs'),
   ])
   const params = ctx.empty(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST)
@@ -316,21 +333,14 @@ export async function createPost(ctx, format) {
   let zView
   let volBG
   let gradeBG
-  let chain
+  let bloomTex = []
+  let bloomSteps
   let flip = 0
-  const pass = (
-    enc,
-    view,
-    pipe,
-    groups,
-    load = 'clear',
-    timestampWrites,
-    more = []
-  ) => {
+  const pass = (enc, view, pipe, groups, timestampWrites, more = []) => {
     const p = enc.beginRenderPass({
       colorAttachments: [view, ...more].map(v => ({
         view: v,
-        loadOp: load,
+        loadOp: 'clear',
         storeOp: 'store',
         clearValue: [0, 0, 0, 1],
       })),
@@ -341,6 +351,15 @@ export async function createPost(ctx, format) {
     p.draw(3)
     p.end()
   }
+  const spread = (enc, timestampWrites) => {
+    const p = enc.beginComputePass({ timestampWrites })
+    for (const { pipe, group, size } of bloomSteps) {
+      p.setPipeline(pipe)
+      p.setBindGroup(0, group)
+      p.dispatchWorkgroups(...size.map(n => Math.ceil(n / 8)))
+    }
+    p.end()
+  }
   const post = {
     focus: 48,
     dof: 0.75,
@@ -348,7 +367,7 @@ export async function createPost(ctx, format) {
     vignette: 0.55,
     resize(T, w, h) {
       if (vols) for (const v of vols) v.destroy()
-      if (chain) for (const c of chain) c.tex.destroy()
+      for (const t of bloomTex) t.destroy()
       const RT =
         GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
       const hw = Math.max(1, w >> 1)
@@ -370,32 +389,49 @@ export async function createPost(ctx, format) {
           ],
         }),
       }))
-      chain = []
-      let a = hw
-      let b = hh
-      const bg = view =>
+      const ST =
+        GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+      const layer = ([a, b]) => ctx.texture(a, b, 'rgba16float', ST)
+      const bg = (from, to, fine = from) =>
         device.createBindGroup({
           layout: blL,
-          entries: [
-            { binding: 0, resource: view },
-            { binding: 1, resource: ctx.sClamp },
-          ],
+          entries: [from, ctx.sClamp, to, fine].map((resource, binding) => ({
+            binding,
+            resource,
+          })),
         })
-      const src = bg(T.hdr.view)
-      for (let i = 0; i < 7 && Math.min(a, b) > 4; i++) {
-        const tex = ctx.texture(a, b, 'rgba16float', RT)
-        const view = tex.createView()
-        chain.push({ tex, view, bg: bg(view) })
-        a >>= 1
-        b >>= 1
-      }
-      chain.src = src
+      const sizes = []
+      for (
+        let a = hw, b = hh;
+        sizes.length < 7 && Math.min(a, b) > 4;
+        a >>= 1, b >>= 1
+      )
+        sizes.push([a, b])
+      const down = sizes.map(layer)
+      const up = sizes.slice(0, -1).map(layer)
+      bloomTex = [...down, ...up]
+      const downViews = down.map(t => t.createView())
+      const upViews = [...up.map(t => t.createView()), downViews.at(-1)]
+      bloomSteps = [
+        ...sizes.map((size, i) => ({
+          pipe: i ? pDown : pFirst,
+          group: bg(i ? downViews[i - 1] : T.hdr.view, downViews[i]),
+          size,
+        })),
+        ...up
+          .map((_, i) => ({
+            pipe: pUp,
+            group: bg(upViews[i + 1], upViews[i], downViews[i]),
+            size: sizes[i],
+          }))
+          .reverse(),
+      ]
       gradeBG = [0, 1].map(k =>
         device.createBindGroup({
           layout: grL,
           entries: [
             { binding: 0, resource: T.hdr.view },
-            { binding: 1, resource: chain[0].view },
+            { binding: 1, resource: upViews[0] },
             { binding: 2, resource: vv[k] },
             { binding: 3, resource: T.depth.view },
             { binding: 4, resource: { buffer: params } },
@@ -416,16 +452,11 @@ export async function createPost(ctx, format) {
         volBG[flip].out,
         pVol,
         [g, volBG[flip].bg],
-        'clear',
         stamp('volumetric'),
         [zView]
       )
-      pass(enc, chain[0].view, pFirst, [chain.src])
-      for (let i = 1; i < chain.length; i++)
-        pass(enc, chain[i].view, pDown, [chain[i - 1].bg])
-      for (let i = chain.length - 2; i >= 0; i--)
-        pass(enc, chain[i].view, pUp, [chain[i + 1].bg], 'load')
-      pass(enc, target, pGrade, [g, gradeBG[flip]], 'clear', stamp('grade'))
+      spread(enc, stamp('bloom'))
+      pass(enc, target, pGrade, [g, gradeBG[flip]], stamp('grade'))
     },
   }
   return post

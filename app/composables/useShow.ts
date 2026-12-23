@@ -1,3 +1,4 @@
+import { createBacklog } from '~/scene/backlog'
 import { type Hint, hintsFor } from '~/scene/hints'
 import { createSharpness } from '~/scene/sharpness'
 import type { Progress, Show, Sign } from '~/scene/show'
@@ -50,6 +51,7 @@ export const useShow = (
   const { isQuiet, wake, rest } = useStillness()
   const isStill = computed(() => isQuiet.value && phase.value !== 'title')
   const sharpness = createSharpness()
+  const backlog = createBacklog()
 
   let show: Show | null = null
   let isRunning = false
@@ -119,10 +121,11 @@ export const useShow = (
     })
   }
 
-  const frame = (deltaSeconds: number) => {
+  const frame = (deltaSeconds: number, nowMs: number) => {
     if (!show) return
     rest(deltaSeconds)
     show.frame(deltaSeconds)
+    backlog.add(show.ctx.device.queue.onSubmittedWorkDone(), nowMs)
     const sign = show.nextSign()
     if (sign) next.value = sign.index
     onSign(sign)
@@ -143,11 +146,11 @@ export const useShow = (
     const nowMs = seconds * 1000
     lastFrameMs ||= nowMs
     const passedMs = nowMs - lastFrameMs
-    if (passedMs < MIN_FRAME_MS) return
+    if (passedMs < MIN_FRAME_MS || backlog.mustWait()) return
     lastFrameMs = nowMs
     if (passedMs < PAUSED_FRAME_MS) adapt(passedMs)
     const deltaMs = Math.min(passedMs, MAX_FRAME_MS)
-    frame(Math.min(deltaMs / 1000, LONGEST_STEP_SECONDS))
+    frame(Math.min(deltaMs / 1000, LONGEST_STEP_SECONDS), nowMs)
   })
 
   const load = async (element: HTMLCanvasElement) => {
@@ -170,6 +173,7 @@ export const useShow = (
     listenTo(show)
     device.value = show.ctx.device
     await show.warmUp()
+    if (hasLeft || failure.value) return
     phase.value = 'title'
     isRunning = true
     if (import.meta.dev) Object.assign(window, { shchedryk: show })

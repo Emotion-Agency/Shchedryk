@@ -84,7 +84,7 @@ export async function createRenderer(ctx, canvas) {
       ms: mk(w, h, ctx.HDR, RA, { sampleCount: ctx.SAMPLES }),
       depth: mk(w, h, ctx.DEPTH, RA | TB, { sampleCount: ctx.SAMPLES }),
       hdr: mk(w, h, ctx.HDR, RA | TB),
-      refl: mk(rw, rh, ctx.HDR, RA | TB, { mipLevelCount: 5 }),
+      refl: mk(rw, rh, ctx.HDR, RA | TB, { mipLevelCount: 4 }),
       reflDepth: mk(rw, rh, ctx.DEPTH, RA),
     }
     ice.resize(T)
@@ -122,11 +122,12 @@ export async function createRenderer(ctx, canvas) {
         calm: blank.calm.createView(),
       }
       const group = ctx.frameGroup(uMain.buffer, v)
-      const { moon, occ, calm } = scene.bakeStatic(group)
+      const { moon, occ, calm, listed } = scene.bakeStatic(group)
       ice.bake(group)
       R.setMap('moon', moon)
       R.setMap('calm', calm)
       R.setMap('occ', occ)
+      return listed
     },
     lastState: null,
     profile: false,
@@ -152,6 +153,7 @@ export async function createRenderer(ctx, canvas) {
       cp.end()
       const paint = (p, kind, g) => {
         p.setBindGroup(0, g)
+        if (kind === 'main') ice.draw(p)
         scene.draw(
           p,
           kind,
@@ -164,10 +166,6 @@ export async function createRenderer(ctx, canvas) {
             p.setBindGroup(0, g)
             m.draw(p, kind, state)
           }
-        }
-        if (kind === 'main' && (reflect || state.reflect === false)) {
-          p.setBindGroup(0, g)
-          ice.draw(p, state)
         }
         for (const m of modules)
           if (m.blend) {
@@ -197,17 +195,16 @@ export async function createRenderer(ctx, canvas) {
           timestampWrites: stamp('mirror'),
         })
         const { width: rw, height: rh } = T.refl.tex
-        const x = Math.floor((lake[0] * 0.5 + 0.5) * rw)
-        const y = Math.floor((0.5 - lake[3] * 0.5) * rh)
-        p.setScissorRect(
-          x,
-          y,
-          Math.ceil((lake[2] * 0.5 + 0.5) * rw) - x,
-          Math.ceil((0.5 - lake[1] * 0.5) * rh) - y
-        )
+        const box = [
+          Math.floor((lake[0] * 0.5 + 0.5) * rw),
+          Math.floor((0.5 - lake[3] * 0.5) * rh),
+          Math.ceil((lake[2] * 0.5 + 0.5) * rw),
+          Math.ceil((0.5 - lake[1] * 0.5) * rh),
+        ]
+        p.setScissorRect(box[0], box[1], box[2] - box[0], box[3] - box[1])
         paint(p, 'refl', gRefl)
         p.end()
-        ice.mips(enc)
+        ice.mips(enc, box)
       }
       const p = enc.beginRenderPass({
         colorAttachments: [

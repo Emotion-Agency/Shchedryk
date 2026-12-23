@@ -8,6 +8,9 @@ const FRESH = 16
 const POINTS = 16384
 const PUFFS = 40
 const SHELL_F = 28
+const STRIDE = 3
+const STREAK_BYTES = 48
+const NONE_VISIBLE = new Uint32Array([4, 0, 0, 0, 4, 0, 0, 0])
 const BAR = 180 / 164
 const E = BAR / 6
 
@@ -558,14 +561,26 @@ fn birth(id: u32, j: u32) -> Spark {
   A[i] = p;
 }`
 
-const DRAW = `${SHARED}
-@group(1) @binding(1) var<storage, read> A: array<Spark>;
-
-struct O {
-  @builtin(position) pos: vec4f,
-  @location(0) uv: vec2f,
-  @location(1) col: vec3f
+const SHOW = `${SHARED}
+struct Streak {
+  a: vec3f,
+  sideX: f32,
+  b: vec3f,
+  sideY: f32,
+  col: vec3u,
+  disc: f32
 };
+
+struct Draw {
+  corners: u32,
+  count: atomic<u32>,
+  firstVertex: u32,
+  firstInstance: u32
+};
+
+@group(1) @binding(1) var<storage, read> A: array<Spark>;
+@group(1) @binding(2) var<storage, read_write> Q: array<Streak>;
+@group(1) @binding(3) var<storage, read_write> D: array<Draw, 2>;
 
 const EMBER = vec3f(1.0, 0.13, 0.025);
 
@@ -597,55 +612,60 @@ fn nodeLight(S: Shell, p: Spark) -> vec3f {
   return cold * f;
 }
 
-@vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> O {
-  var o: O;
-  o.pos = vec4f(0.0, 0.0, -1.0, 1.0);
-  let skip = select(1u, U.stride, F.pass_ > 0.5);
-  let i = (U.tail + ii * skip) % CAP;
-  let p = A[i];
-  if (p.info == 0u) {
-    return o;
+fn put(a: vec3f, b: vec3f, side: vec2f, near: vec3f, far: vec3f, disc: f32, mirrored: bool) {
+  let e = abs(side);
+  if (all(near + far <= vec3f(0.0)) || any((a.xy - e > a.zz) & (b.xy - e > b.zz))
+    || any((a.xy + e < -a.zz) & (b.xy + e < -b.zz))) {
+    return;
   }
+  let k = u32(mirrored);
+  let slot = k * CAP + atomicAdd(&D[k].count, 1u);
+  Q[slot] = Streak(a, side.x, b, side.y,
+    vec3u(pack2x16float(near.rg), pack2x16float(vec2f(near.b, far.r)), pack2x16float(far.gb)),
+    disc);
+}
+
+fn show(i: u32, gain: f32, mirrored: bool) {
+  let p = A[i];
+  let flip = vec3f(1.0, select(1.0, -1.0, mirrored), 1.0);
+  let res = select(F.res, ceil(F.res * 0.5), mirrored);
+  let squeeze = vec2f(F.res.x * res.y / (F.res.y * res.x), 1.0);
+  let lens = squeeze * vec2f(length(vec3f(F.viewProj[0].x, F.viewProj[1].x, F.viewProj[2].x)),
+    length(vec3f(F.viewProj[0].y, F.viewProj[1].y, F.viewProj[2].y)));
+  let here = F.viewProj * vec4f(p.pos * flip, 1.0);
+  let z = here.w;
+  if (p.info == 0u || z < 1.0 || (mirrored && p.pos.y < 0.0)) {
+    return;
+  }
+  let at = vec3f(here.xy * squeeze, z);
   let S = U.shells[p.info & 255u];
   let mode = p.info >> 8u;
   let age = S.age - p.d;
-  let q = vec2f(f32(vi & 1u), f32(vi >> 1u)) * 2.0 - 1.0;
-  let gain = f32(skip);
-  let z = (F.viewProj * vec4f(p.pos, 1.0)).w;
-  if (z < 1.0 || p.pos.y < F.clipY) {
-    return o;
-  }
-  let px = 2.0 * z / (F.res.y * length(vec3f(F.viewProj[0].y, F.viewProj[1].y, F.viewProj[2].y)));
+  let px = 2.0 * z / (res.y * lens.y);
   if (mode == NODE) {
     if (age < 0.0) {
-      return o;
+      return;
     }
     let n = A[(i + p.count) % CAP];
-    let d = n.pos - p.pos;
+    let d = (n.pos - p.pos) * flip;
     let l2 = vec2f(dot(d, F.camRight), dot(d, F.camUp));
     let l = length(l2);
     if (l < 1e-3) {
-      return o;
+      return;
     }
     let r = S.w * 0.5;
     let rr = max(r, 0.68 * px);
-    let far = q.x > 0.0;
-    let e = vec2f(-l2.y, l2.x) / l * q.y * rr;
-    var c = nodeLight(S, p);
-    if (far) {
-      c = nodeLight(S, n);
-    }
-    o.pos = F.viewProj * vec4f(select(p.pos, n.pos, far) + F.camRight * e.x + F.camUp * e.y, 1.0);
-    o.uv = vec2f(0.0, q.y);
-    o.col = c * r / rr * gain;
-    return o;
+    let next = F.viewProj * vec4f(n.pos * flip, 1.0);
+    put(at, vec3f(next.xy * squeeze, next.w), vec2f(-l2.y, l2.x) / l * rr * lens,
+      nodeLight(S, p) * r / rr * gain, nodeLight(S, n) * r / rr * gain, 0.0, mirrored);
+    return;
   }
   var r = S.w;
   var c = vec3f(0.0);
   var shutter = 0.012;
   if (mode == HEAD) {
     if (age > 0.0) {
-      return o;
+      return;
     }
     c = starLight(S, p, S.age / p.life);
   } else if (mode == CORE) {
@@ -655,11 +675,11 @@ fn nodeLight(S: Shell, p: Spark) -> vec3f {
     shutter = 0.0;
   } else if (mode == LETTER) {
     if (p.d < 0.0) {
-      return o;
+      return;
     }
     let u = (S.age - p.d) / 1.7;
     if (u <= 0.0) {
-      return o;
+      return;
     }
     let there = smoothstep(0.75, 1.05, u);
     let w = sin(p.pos.x * 0.21 - U.now * 2.3 + p.pos.y * 0.12) * 0.5 + 0.5;
@@ -671,7 +691,7 @@ fn nodeLight(S: Shell, p: Spark) -> vec3f {
     shutter = 0.075;
   } else {
     if (age < 0.0) {
-      return o;
+      return;
     }
     let u = age / p.life;
     r *= 0.62;
@@ -698,17 +718,40 @@ fn nodeLight(S: Shell, p: Spark) -> vec3f {
     }
   }
   let rr = max(r, 0.80 * px);
-  let v = vec2f(dot(p.vel, F.camRight), dot(p.vel, F.camUp));
+  let v = vec2f(dot(p.vel * flip, F.camRight), dot(p.vel * flip, F.camUp));
   let sp = length(v);
   let dir = select(vec2f(0.0, 1.0), v / max(sp, 1e-4), sp > 1e-3);
   let ra = rr + sp * shutter * 0.5;
-  let e = dir * q.x * ra + vec2f(-dir.y, dir.x) * q.y * rr;
-  let back = dir * (ra - rr);
-  let at = p.pos + F.camRight * (e.x - back.x) + F.camUp * (e.y - back.y);
-  o.pos = F.viewProj * vec4f(at, 1.0);
-  o.uv = q;
-  o.col = c * (r * r) / (rr * mix(rr, ra, 0.7)) * gain;
-  return o;
+  let light = c * (r * r) / (rr * mix(rr, ra, 0.7)) * gain;
+  put(at + vec3f(dir * (rr - 2.0 * ra) * lens, 0.0), at + vec3f(dir * rr * lens, 0.0),
+    vec2f(-dir.y, dir.x) * rr * lens, light, light, 1.0, mirrored);
+}
+
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
+  if (g.x >= U.live) {
+    return;
+  }
+  let i = (U.tail + g.x) % CAP;
+  show(i, 1.0, false);
+  if (g.x % U.stride == 0u) {
+    show(i, f32(U.stride), true);
+  }
+}`
+
+const DRAW = `
+struct O {
+  @builtin(position) pos: vec4f,
+  @location(0) uv: vec2f,
+  @location(1) col: vec3f
+};
+
+@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) a: vec4f, @location(1) b: vec4f,
+  @location(2) near: vec4f, @location(3) far: vec2f, @location(4) disc: f32) -> O {
+  let ahead = (vi & 1u) == 1u;
+  let end = select(a, b, ahead);
+  let q = vec2f(f32(vi & 1u), f32(vi >> 1u)) * 2.0 - 1.0;
+  return O(vec4f(end.xy + vec2f(a.w, b.w) * q.y, F.near, end.z), vec2f(q.x * disc, q.y),
+    select(near.rgb, vec3f(near.a, far), ahead));
 }
 
 @fragment fn fs(i: O) -> @location(0) vec4f {
@@ -836,6 +879,16 @@ export async function createFireworks(
   const u32 = new Uint32Array(f.buffer)
   const ubo = ctx.empty(UF * 4, B.UNIFORM | B.COPY_DST, 'fireworks')
   const sparks = ctx.empty(CAP * 48, B.STORAGE, 'sparks')
+  const streaks = ctx.empty(
+    (CAP + CAP / STRIDE) * STREAK_BYTES,
+    B.STORAGE | B.VERTEX,
+    'streaks'
+  )
+  const visible = ctx.empty(
+    NONE_VISIBLE.byteLength,
+    B.STORAGE | B.INDIRECT | B.COPY_DST,
+    'streaks visible'
+  )
   const targets = ctx.empty(POINTS * 16, B.STORAGE | B.COPY_DST, 'letters')
   const pf = new Float32Array(PUFFS * 8)
   const pbo = ctx.empty(pf.byteLength, B.UNIFORM | B.COPY_DST, 'burst smoke')
@@ -860,9 +913,11 @@ export async function createFireworks(
     [V.COMPUTE, { type: 'storage' }],
     [V.COMPUTE, { type: 'read-only-storage' }],
   ])
-  const drawL = L([
-    [V.VERTEX, {}],
-    [V.VERTEX, { type: 'read-only-storage' }],
+  const showL = L([
+    [V.COMPUTE, {}],
+    [V.COMPUTE, { type: 'read-only-storage' }],
+    [V.COMPUTE, { type: 'storage' }],
+    [V.COMPUTE, { type: 'storage' }],
   ])
   const smokeL = L([[V.VERTEX, {}]])
   const shape = {
@@ -870,12 +925,30 @@ export async function createFireworks(
     depthWrite: false,
     topology: 'triangle-strip',
   }
-  const [sim, paint, smoke] = await Promise.all([
+  const [sim, show, paint, smoke] = await Promise.all([
     ctx.compute(ctx.shader(SIM, 'fireworks sim'), 'sim', [simL], 'fireworks'),
+    ctx.compute(
+      ctx.shader(SHOW, 'fireworks show'),
+      'main',
+      [showL],
+      'fireworks show'
+    ),
     ctx.pipelines({
       label: 'fireworks',
       module: ctx.shader(DRAW, 'fireworks'),
-      layouts: [drawL],
+      buffers: [
+        {
+          arrayStride: STREAK_BYTES,
+          stepMode: 'instance',
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: 'float32x4' },
+            { shaderLocation: 1, offset: 16, format: 'float32x4' },
+            { shaderLocation: 2, offset: 32, format: 'float16x4' },
+            { shaderLocation: 3, offset: 40, format: 'float16x2' },
+            { shaderLocation: 4, offset: 44, format: 'float32' },
+          ],
+        },
+      ],
       ...shape,
     }),
     ctx.pipelines({
@@ -887,7 +960,7 @@ export async function createFireworks(
     }),
   ])
   const simG = G(simL, ubo, sparks, targets)
-  const drawG = G(drawL, ubo, sparks)
+  const showG = G(showL, ubo, sparks, streaks, visible)
   const smokeG = G(smokeL, pbo)
 
   const shells = Array(SHELLS).fill(null)
@@ -1136,9 +1209,12 @@ export async function createFireworks(
       for (let i = 0; i < SHELLS; i++)
         if (shells[i]) f[i * SHELL_F + 3] = clock - shells[i].t0
       u32.set(fresh, HEAD_F)
-      u32.set([tail % CAP, live, fresh.length, 3], HEAD_F + FRESH)
+      u32.set([tail % CAP, live, fresh.length, STRIDE], HEAD_F + FRESH)
       f.set([clock % 512, dt], HEAD_F + FRESH + 4)
-      if (live) device.queue.writeBuffer(ubo, 0, f)
+      if (live) {
+        device.queue.writeBuffer(ubo, 0, f)
+        device.queue.writeBuffer(visible, 0, NONE_VISIBLE)
+      }
       puffs = puffs.filter(p => clock - p.t0 < 9)
       puffs.forEach((p, i) => {
         const a = (clock - p.t0) / 9
@@ -1175,6 +1251,9 @@ export async function createFireworks(
       p.setPipeline(sim)
       p.setBindGroup(1, simG)
       p.dispatchWorkgroups(Math.ceil(live / 64))
+      p.setPipeline(show)
+      p.setBindGroup(1, showG)
+      p.dispatchWorkgroups(Math.ceil(live / 64))
     },
     blend(p, kind) {
       if (kind === 'main' && puffs.length) {
@@ -1183,9 +1262,10 @@ export async function createFireworks(
         p.draw(4, puffs.length)
       }
       if (live) {
+        const isMirror = kind === 'refl'
         p.setPipeline(paint[kind])
-        p.setBindGroup(1, drawG)
-        p.draw(4, kind === 'refl' ? Math.ceil(live / 3) : live)
+        p.setVertexBuffer(0, streaks, isMirror ? CAP * STREAK_BYTES : 0)
+        p.drawIndirect(visible, isMirror ? 16 : 0)
       }
     },
     get alive() {

@@ -11,10 +11,21 @@ struct Surf {
 };
 
 fn triNoise(p: vec3f, n: vec3f) -> vec4f {
-  let w0 = pow(abs(n), vec3f(4.0));
-  let w = w0 / (w0.x + w0.y + w0.z);
-  return textureSample(tNoise, sWrap, p.zy) * w.x + textureSample(tNoise, sWrap, p.xz) * w.y
-    + textureSample(tNoise, sWrap, p.xy) * w.z;
+  let q = n * n;
+  var w = q * q;
+  w = max(w / (w.x + w.y + w.z) - 0.004, vec3f(0.0));
+  w /= w.x + w.y + w.z;
+  var c = vec4f(0.0);
+  if (w.x > 0.0) {
+    c += textureSample(tNoise, sWrap, p.zy) * w.x;
+  }
+  if (w.y > 0.0) {
+    c += textureSample(tNoise, sWrap, p.xz) * w.y;
+  }
+  if (w.z > 0.0) {
+    c += textureSample(tNoise, sWrap, p.xy) * w.z;
+  }
+  return c;
 }
 
 fn bump(n: vec3f, p: vec3f, h: f32, k: f32) -> vec3f {
@@ -52,9 +63,12 @@ fn snowLayer(p: vec3f, t: vec2f, n: vec3f, ao: f32, k: f32) -> Surf {
 }
 `
 
-const SIGNATURE = `fn material(id: u32, lp: vec3f, ln: vec3f, wp: vec3f, wn: vec3f, ao: f32, snowIn: f32, aux: f32, inst: vec4f) -> Surf`
+const SIGNATURE = `fn material(id: u32, lp: vec3f, ln: vec3f, wp: vec3f, wn: vec3f, a: vec3f, lamp: f32, seed: f32) -> Surf`
 
 const START = `
+let ao = a.x;
+let snowIn = a.y;
+let aux = a.z;
 var s: Surf;
 s.alb = vec3f(0.5);
 s.rough = 0.8;
@@ -69,7 +83,6 @@ s.snow = 0.0;
 const NOISE = `
 let nz = triNoise(lp * 0.35, ln);
 let fine = triNoise(lp * 2.3, ln);
-let seed = inst.z;
 `
 
 const LOOKS = [
@@ -112,7 +125,7 @@ s.n = bump(wn, wp, (1.0 - e) * 0.045 + h * 0.012, 1.0);
   {
     ids: [4],
     code: `
-let L = F.lights[u32(clamp(inst.y, 0.0, 11.0))].level;
+let L = F.lights[u32(clamp(lamp + 0.5, 0.0, 11.0))].level;
 let w = hash11(aux * 255.0 + seed * 31.0);
 let fl = 0.86 + 0.10 * sin(F.time * (5.0 + 3.0 * w) + w * 40.0) * sin(F.time * 2.3 + w * 9.0)
   + 0.05 * sin(F.time * 13.0 + w * 70.0);
@@ -416,7 +429,7 @@ const ALL_LOOKS = LOOKS.map(
 
 const compose = body => `${SURFACE}${SIGNATURE} {${body}}\n${LIGHT}`
 
-const SNOW = 'return snowOnTop(wp, wn, ao);'
+const SNOW = 'return snowOnTop(wp, wn, a.x);'
 
 export const MATERIALS = compose(
   `${START}if (id == 0u) { ${SNOW} }${NOISE}switch id {\n${ALL_LOOKS}\ndefault: {}\n}${SNOW_COVER}`
