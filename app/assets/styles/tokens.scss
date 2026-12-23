@@ -4,7 +4,7 @@ $night: #0a1422;
 $snow: #eef3fa;
 $frost: #b4c3d8;
 $honey: #ffc46b;
-$shadow: #060e1c;
+$peach: #f4cd9d;
 $danger: #c0271d;
 
 :root {
@@ -31,14 +31,14 @@ $danger: #c0271d;
 
   --text-on-fill: #24140a;
 
-  --shade: #{color.change($shadow, $alpha: 0.9)};
-  --shade-light: #{color.change($shadow, $alpha: 0.5)};
-
   --candle: #fff3dc;
   --candle-glow: #{color.change(#ffb054, $alpha: 0.38)};
   --candle-glow-strong: #{color.change(#ffb054, $alpha: 0.55)};
   --lamp: #ffe2b0;
 
+  --button: #{$peach};
+  --button-active: #ffdfb8;
+  --button-light: #{color.change($peach, $alpha: 0.35)};
   --button-idle: #{color.change($frost, $alpha: 0.16)};
   --tool: #{color.change($night, $alpha: 0.38)};
   --tool-active: #{color.change(#263c5c, $alpha: 0.75)};

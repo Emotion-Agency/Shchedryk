@@ -19,6 +19,7 @@ const {
   isMuted,
   isDrawing,
   isStarting,
+  device,
   start,
   restart,
   toggleSound,
@@ -51,6 +52,7 @@ const canDraw = computed(
         :loading-text
         :progress
         :line
+        :device
         @start="start"
       />
       <SceneTools

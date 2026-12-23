@@ -30,9 +30,6 @@ defineProps<{ hint: Hint | null; isShown: boolean }>()
   opacity: 0;
   pointer-events: none;
   text-align: center;
-  text-shadow:
-    0 1px rem(3) var(--shade),
-    0 0 rem(22) var(--shade);
   text-wrap: balance;
   transition: opacity 0.8s;
   translate: -50% 0;

@@ -44,6 +44,7 @@ export const useShow = (
   const isMuted = shallowRef(false)
   const isDrawing = shallowRef(false)
   const isStarting = shallowRef(false)
+  const device = shallowRef<GPUDevice | null>(null)
 
   const { hint, isHintShown, showHint, hideHint } = useHint()
   const { isQuiet, wake, rest } = useStillness()
@@ -167,6 +168,7 @@ export const useShow = (
 
     voices.value = show.director.voices
     listenTo(show)
+    device.value = show.ctx.device
     await show.warmUp()
     phase.value = 'title'
     isRunning = true
@@ -259,6 +261,7 @@ export const useShow = (
     isMuted,
     isDrawing,
     isStarting,
+    device,
     start,
     restart,
     toggleSound,

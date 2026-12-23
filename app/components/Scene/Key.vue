@@ -20,6 +20,5 @@
   font-size: rem(14);
   font-weight: 500;
   line-height: 1;
-  text-shadow: none;
 }
 </style>

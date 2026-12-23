@@ -53,7 +53,7 @@ app/
 │   ├── engine/      # the scene: WebGPU, WGSL, sound
 │   └── *.ts         # what starts it and ties it to the page
 ├── components/
-│   └── Scene/       # title, hint, signpost, voices, buttons, countdown
+│   └── Scene/       # title, glow of the button, hint, signpost, voices, buttons, countdown
 ├── composables/     # useShow, useHint, useNewYear, useStillness, useTick
 ├── lib/             # gsap, the site's one clock, page transition, scroll
 ├── assets/styles/   # SCSS: helpers (injected everywhere), tokens, reset

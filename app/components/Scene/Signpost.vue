@@ -73,9 +73,6 @@ defineExpose({ draw })
   left: 0;
   display: grid;
   justify-items: center;
-  text-shadow:
-    0 1px rem(3) var(--shade),
-    0 0 rem(16) var(--shade);
   translate: -50% 0;
   white-space: nowrap;
 }
@@ -96,7 +93,6 @@ defineExpose({ draw })
   width: rem(22);
   height: rem(22);
   fill: none;
-  filter: drop-shadow(0 1px rem(3) var(--shade));
   stroke: var(--primary);
   stroke-width: 2.6;
   stroke-linecap: round;

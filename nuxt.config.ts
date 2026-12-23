@@ -82,7 +82,7 @@ export default defineNuxtConfig({
       {
         name: 'Bona Nova',
         provider: 'google',
-        weights: [700],
+        weights: [400, 700],
         styles: ['normal'],
         subsets: ['latin'],
         global: true,
