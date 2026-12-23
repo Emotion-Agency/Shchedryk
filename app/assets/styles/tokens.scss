@@ -1,0 +1,62 @@
+@use 'sass:color';
+
+$night: #0a1422;
+$snow: #eef3fa;
+$frost: #b4c3d8;
+$honey: #ffc46b;
+$shadow: #060e1c;
+$danger: #c0271d;
+
+:root {
+  color-scheme: dark;
+
+  --background: #{$night};
+  --foreground: #{$snow};
+  --foreground-muted: #{$frost};
+  --sky: linear-gradient(#{$night} 0 45%, #1a2b45 78%, #2b3d5a);
+  --secondary: #182840;
+
+  --border: #263c5c;
+  --control-border: #7f92ae;
+  --focus-ring: #{$honey};
+
+  --primary: #{$honey};
+  --primary-active: #ffd48d;
+  --primary-faint: #{color.change($honey, $alpha: 0.35)};
+  --primary-text: #{$honey};
+
+  --status-danger: #{$danger};
+  --status-danger-active: #{color.adjust($danger, $lightness: -8%)};
+  --status-danger-text: #ff7a70;
+
+  --text-on-fill: #24140a;
+
+  --shade: #{color.change($shadow, $alpha: 0.9)};
+  --shade-light: #{color.change($shadow, $alpha: 0.5)};
+
+  --candle: #fff3dc;
+  --candle-glow: #{color.change(#ffb054, $alpha: 0.38)};
+  --candle-glow-strong: #{color.change(#ffb054, $alpha: 0.55)};
+  --lamp: #ffe2b0;
+
+  --button-idle: #{color.change($frost, $alpha: 0.16)};
+  --tool: #{color.change($night, $alpha: 0.38)};
+  --tool-active: #{color.change(#263c5c, $alpha: 0.75)};
+
+  --key: #{color.change(#182840, $alpha: 0.72)};
+  --key-edge: #{color.change($frost, $alpha: 0.38)};
+  --key-side: #{color.change($frost, $alpha: 0.22)};
+
+  --window: #{color.change($night, $alpha: 0.55)};
+  --window-edge: #{color.change($frost, $alpha: 0.5)};
+  --window-frame: #6b3a14;
+  --window-glow: #{color.change(#ffaa46, $alpha: 0.75)};
+
+  --rounded-full: 9999px;
+
+  --touch-target: 24px;
+
+  @media (pointer: coarse) {
+    --touch-target: 44px;
+  }
+}

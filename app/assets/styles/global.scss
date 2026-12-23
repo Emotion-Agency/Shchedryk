@@ -1,0 +1,39 @@
+@use './helpers' as *;
+
+*::selection {
+  color: var(--text-on-fill);
+  background: var(--primary);
+}
+
+:focus-visible {
+  outline: $focus-ring-width solid var(--focus-ring);
+  outline-offset: $focus-ring-offset;
+}
+
+[data-focus-holder]:focus {
+  outline: none;
+}
+
+html {
+  font-family: 'Golos Text', system-ui, sans-serif;
+  font-size: 100%;
+  background-color: var(--background);
+}
+
+body {
+  color: var(--foreground);
+  font-size: rem(16);
+  position: relative;
+  overscroll-behavior-y: none;
+}
+
+h1 {
+  font-size: rem(52);
+}
+
+.iconify {
+  width: 1em;
+  height: 1em;
+  display: block;
+  flex-shrink: 0;
+}

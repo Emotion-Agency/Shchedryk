@@ -1,0 +1,80 @@
+@use 'lenis/dist/lenis.css';
+@use './helpers' as *;
+
+@media (scripting: enabled) {
+  html {
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
+}
+
+.lenis-stopped body {
+  overflow: visible !important;
+}
+
+.scrollbar {
+  position: fixed;
+  top: 2px;
+  right: 2px;
+  bottom: 2px;
+  z-index: 9000;
+  width: rem(12);
+  cursor: pointer;
+  user-select: none;
+
+  &.is-hidden {
+    display: none;
+  }
+}
+
+.scrollbar__thumb {
+  display: block;
+  width: rem(6);
+  margin-left: auto;
+  border-radius: var(--rounded-full);
+  background-color: var(--foreground-muted);
+  opacity: 0;
+  transition: 0.3s $easing;
+  transition-property: width, opacity;
+
+  &.is-scrolling {
+    opacity: 0.7;
+  }
+
+  &.is-active {
+    width: rem(10);
+    opacity: 1;
+  }
+}
+
+@media (hover: hover) {
+  .scrollbar:hover .scrollbar__thumb {
+    width: rem(10);
+    opacity: 1;
+  }
+}
+
+@media (pointer: coarse) {
+  .scrollbar {
+    pointer-events: none;
+  }
+
+  .scrollbar__thumb {
+    position: relative;
+    touch-action: none;
+
+    &.is-scrolling,
+    &.is-active {
+      pointer-events: auto;
+    }
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: -12px -4px -12px -28px;
+    }
+  }
+}

@@ -1,0 +1,11 @@
+@use 'sass:math';
+
+@use './variables' as *;
+
+@function vw($px) {
+  @return math.div($px, $maxWidth) * 100vw;
+}
+
+@function rem($px) {
+  @return calc($px * 1rem / $base-rem-unit);
+}

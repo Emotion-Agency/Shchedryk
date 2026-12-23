@@ -1,0 +1,4 @@
+node_modules
+*.md
+pnpm-lock.yaml
+vendor

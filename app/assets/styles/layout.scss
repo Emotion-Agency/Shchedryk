@@ -1,0 +1,44 @@
+@use './helpers' as *;
+
+@mixin gutters($size) {
+  padding-left: max($size, env(safe-area-inset-left));
+  padding-right: max($size, env(safe-area-inset-right));
+}
+
+.container {
+  width: 100%;
+  position: relative;
+  @include gutters($g-offset);
+
+  @media (max-width: $br1) {
+    @include gutters($g-sm);
+  }
+
+  @media (max-width: $br3) {
+    @include gutters($g-s);
+  }
+}
+
+.container--fh {
+  height: 100%;
+}
+
+.container--nm {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.grid {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(12, 1fr);
+  column-gap: vw(30);
+  grid-auto-flow: row;
+  @media (max-width: $br1) {
+    column-gap: 30px;
+  }
+  @media (max-width: $br4) {
+    column-gap: 20px;
+    grid-template-columns: repeat(4, 1fr);
+  }
+}

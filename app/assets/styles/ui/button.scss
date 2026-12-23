@@ -1,0 +1,94 @@
+@use '../helpers' as *;
+
+.button {
+  --button-fill: transparent;
+  --button-fill-active: var(--border);
+
+  min-height: max(var(--button-height), var(--touch-target));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: calc(max(var(--button-height), var(--touch-target)) / 2);
+  background-color: var(--button-fill);
+  color: var(--foreground);
+  font-weight: 500;
+  text-align: center;
+  transition-property: background-color, border-color, color;
+  transition-duration: 0.4s;
+  transition-timing-function: $easing;
+
+  @media (hover: hover) {
+    &:hover {
+      background-color: var(--button-fill-active);
+    }
+  }
+
+  &:active {
+    background-color: var(--button-fill-active);
+  }
+
+  &[aria-pressed='true'] {
+    --button-fill: var(--primary);
+    --button-fill-active: var(--primary-active);
+
+    border-color: transparent;
+    color: var(--text-on-fill);
+
+    @media (forced-colors: active) {
+      background-color: Highlight;
+      color: HighlightText;
+    }
+  }
+
+  &:disabled {
+    --button-fill-active: var(--button-fill);
+
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+}
+
+.button--sm {
+  --button-height: #{rem(28)};
+}
+
+.button--md {
+  --button-height: #{rem(36)};
+}
+
+.button--lg {
+  --button-height: #{rem(38)};
+}
+
+.button--primary {
+  --button-fill: var(--primary);
+  --button-fill-active: var(--primary-active);
+
+  color: var(--text-on-fill);
+}
+
+.button--secondary {
+  --button-fill: var(--secondary);
+
+  color: var(--primary-text);
+}
+
+.button--ghost-primary {
+  color: var(--primary-text);
+}
+
+.button--ghost-danger {
+  color: var(--status-danger-text);
+}
+
+.button--outline {
+  border-color: var(--control-border);
+}
+
+.button--danger {
+  --button-fill: var(--status-danger);
+  --button-fill-active: var(--status-danger-active);
+
+  color: var(--text-on-fill);
+}
