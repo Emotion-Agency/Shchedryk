@@ -2,7 +2,7 @@ import { clamp } from '~/lib/math'
 
 export type ScreenPoint = { x: number; y: number; isBehind: boolean }
 
-const MARGIN = { side: 74, top: 86, bottom: 150 }
+const MARGIN = { side: 112, top: 86, bottom: 150 }
 const LIFT_PX = 26
 const OUTSIDE_PX = 8
 

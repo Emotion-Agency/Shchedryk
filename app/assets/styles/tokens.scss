@@ -3,7 +3,7 @@
 $night: #0a1422;
 $snow: #fff;
 $frost: #b4c3d8;
-$honey: #ffc46b;
+$honey: #ffc53d;
 $danger: #c0271d;
 
 :root {
@@ -20,7 +20,7 @@ $danger: #c0271d;
   --focus-ring: #{$honey};
 
   --primary: #{$honey};
-  --primary-active: #ffd48d;
+  --primary-active: #ffd566;
   --primary-faint: #{color.change($honey, $alpha: 0.35)};
   --primary-text: #{$honey};
 
@@ -33,7 +33,6 @@ $danger: #c0271d;
   --candle: #fff3dc;
   --candle-glow: #{color.change(#ffb054, $alpha: 0.38)};
   --candle-glow-strong: #{color.change(#ffb054, $alpha: 0.55)};
-  --lamp: #ffe2b0;
 
   --button: #{$snow};
   --button-light: #{color.change(#ffb054, $alpha: 0.5)};
@@ -43,7 +42,7 @@ $danger: #c0271d;
   --tool-active: #{color.change(#263c5c, $alpha: 0.75)};
 
   --key: #{$snow};
-  --key-side: #ffc53d;
+  --key-side: #{$honey};
   --key-text: #{$night};
 
   --window: #{color.change($night, $alpha: 0.55)};

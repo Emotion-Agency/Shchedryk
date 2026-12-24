@@ -3,7 +3,6 @@ import type { Sign } from '~/scene/show'
 import { placeSign } from '~/scene/signpost'
 import { VOICES } from '~/scene/voices'
 
-const NEAR_METRES = 12
 const STEP_METRES = 5
 
 const root = useTemplateRef('root')
@@ -11,7 +10,6 @@ const arrow = useTemplateRef('arrow')
 const { width, height } = useWindowSize()
 
 const isShown = shallowRef(false)
-const isNear = shallowRef(false)
 const name = shallowRef('')
 const metres = shallowRef(0)
 
@@ -25,7 +23,6 @@ const draw = (sign: Sign | null) => {
 
   name.value = VOICES[sign.voice]?.name ?? ''
   metres.value = Math.round(sign.metres / STEP_METRES) * STEP_METRES
-  isNear.value = sign.metres < NEAR_METRES
 }
 
 defineExpose({ draw })
@@ -35,12 +32,14 @@ defineExpose({ draw })
   <div
     ref="root"
     class="scene-signpost"
-    :class="{ 'is-shown': isShown, 'is-near': isNear }"
+    :class="{ 'is-shown': isShown }"
     aria-hidden="true"
   >
     <div class="scene-signpost__sign">
-      <span class="scene-signpost__name">{{ name }}</span>
-      <span class="scene-signpost__distance">{{ metres }} m</span>
+      <p class="scene-signpost__label">
+        {{ name }}
+        <span class="scene-signpost__distance">{{ metres }} m</span>
+      </p>
       <svg ref="arrow" class="scene-signpost__arrow" viewBox="0 0 20 20">
         <path d="M4 7l6 6 6-6" />
       </svg>
@@ -61,10 +60,6 @@ defineExpose({ draw })
   &.is-shown {
     opacity: 1;
   }
-
-  &.is-shown.is-near {
-    opacity: 0.35;
-  }
 }
 
 .scene-signpost__sign {
@@ -77,24 +72,25 @@ defineExpose({ draw })
   white-space: nowrap;
 }
 
-.scene-signpost__name {
-  color: var(--lamp);
+.scene-signpost__label {
+  display: flex;
+  gap: rem(8);
   font-size: rem(17);
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.4;
 }
 
 .scene-signpost__distance {
-  font-size: rem(14);
-  line-height: 1.3;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
 .scene-signpost__arrow {
-  width: rem(22);
-  height: rem(22);
+  width: rem(20);
+  height: rem(20);
   fill: none;
-  stroke: var(--primary);
-  stroke-width: 2.6;
+  stroke: currentcolor;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
   will-change: transform;

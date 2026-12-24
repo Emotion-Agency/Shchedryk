@@ -13,6 +13,7 @@ export function createInput(el, { signal } = {}) {
     y: 0.45,
     source: 'keys',
     active: false,
+    away: false,
     press: false,
     tap: null,
     zoom: 0,

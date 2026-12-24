@@ -2,10 +2,12 @@ import { v3, clamp, lerp, smoothstep, damp } from './math.js'
 import { HUTS, CHURCH, TREE, terrainH } from './world.js'
 import { screenRay, pickPoint } from './input.js'
 import { STAR } from './beacons.js'
+import { pickNext } from './next.js'
 
 const HOUSES = [...HUTS, CHURCH]
 const VOICES = HOUSES.map(h => h.voice)
 const N = HOUSES.length
+const PATIENCE = { flight: 12, calling: 26 }
 const rand = (a, b) => a + Math.random() * (b - a)
 
 const inside = (x, z) => {
@@ -39,6 +41,7 @@ export function createDirector({
   let look = 0
   let peek = 0
   let t = 0
+  let patience = 0
   let aspect = 16 / 9
   let visitor = 0
   let sceneT = 0
@@ -113,6 +116,7 @@ export function createDirector({
     go(p) {
       phase = p
       t = 0
+      patience = 0
       emit('phase', p)
     },
     start() {
@@ -203,6 +207,7 @@ export function createDirector({
     },
     update(dt) {
       t += dt
+      patience = input.away ? 0 : patience + dt
       sceneT += dt
       S.time += dt
       S.dt = dt
@@ -225,7 +230,7 @@ export function createDirector({
           9 + Math.sin(a * 2) * 7,
         ]
       } else if (phase === 'perch' || phase === 'finale') target = treeTop
-      else if (idle && phase === 'flight' && t > 12) {
+      else if (idle && phase === 'flight' && patience > PATIENCE.flight) {
         const h =
           HOUSES[
             next >= 0 && next < N ? next : Math.max(0, awake.indexOf(false))
@@ -349,7 +354,7 @@ export function createDirector({
           if (
             !awake[i] &&
             !queue.includes(i) &&
-            t > (idle ? 12 : 1.5) &&
+            (idle ? patience > PATIENCE.flight : t > 1.5) &&
             (Math.hypot(B.pos[0] - h.x, B.pos[2] - h.z) < r ||
               Math.hypot(B.pos[0] - l[0], B.pos[2] - l[2]) < 4) &&
             B.pos[1] - h.y < (i === 7 ? 24 : 13)
@@ -368,7 +373,7 @@ export function createDirector({
           (B.pos[1] - treeTop[1]) * 0.7,
           B.pos[2] - treeTop[2]
         )
-        if ((t > 2.5 && d < 5.5) || t > 26) D.perch()
+        if ((t > 2.5 && d < 5.5) || patience > PATIENCE.calling) D.perch()
       }
       if (phase === 'perch' && ((flight.landed && t > 1.2) || t > 7)) {
         D.go('finale')
@@ -449,14 +454,18 @@ export function createDirector({
         }
       }
       if (phase === 'flight') {
-        const far = i =>
-          (i === 7 ? 6 : 0) +
-          Math.hypot(B.pos[0] - HOUSES[i].x, B.pos[2] - HOUSES[i].z)
-        const open = i => i >= 0 && i < N && !awake[i] && !queue.includes(i)
-        if (!open(next)) next = -1
-        for (let i = 0; i < N; i++)
-          if (open(i) && (next < 0 || far(i) < far(next) * 0.72)) next = i
-        if (t < 1.2) next = -1
+        next =
+          t < 1.2
+            ? -1
+            : pickNext({
+                now: next,
+                count: N,
+                isAwake: i => awake[i],
+                isTouched: i => queue.includes(i),
+                metresTo: i =>
+                  (i === 7 ? 6 : 0) +
+                  Math.hypot(B.pos[0] - HOUSES[i].x, B.pos[2] - HOUSES[i].z),
+              })
       } else next = phase === 'calling' && t > 1 ? N : -1
       beacons.forEach((b, i) => {
         const on =

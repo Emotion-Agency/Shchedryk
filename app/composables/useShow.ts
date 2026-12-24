@@ -17,6 +17,7 @@ const LEAD_DELAY_MS = 1400
 const FREE_PLAY_QUIET_SECONDS = 12
 const LONG_AGO_MS = -1e9
 const UNTIL_NEXT = Number.POSITIVE_INFINITY
+const REMINDER_SECONDS = 9
 
 const FAILURE = {
   file: 'The scene did not load. Reload the page.',
@@ -94,6 +95,25 @@ export const useShow = (
       wake(FREE_PLAY_QUIET_SECONDS)
     }
   }
+
+  const remind = () => {
+    if (isHintShown.value) return
+    if (phase.value === 'calling') say(hints.tree, UNTIL_NEXT)
+    if (phase.value === 'free') say(hints.fireworks, REMINDER_SECONDS)
+    if (phase.value !== 'flight') return
+    const isLastOne = voices.value.length - awake.value.length === 1
+    say(isLastOne ? hints.oneLeft : hints.lead, REMINDER_SECONDS)
+  }
+
+  const { isAway } = usePresence(() => {
+    if (show) show.input.lastMove = performance.now()
+    wake()
+    remind()
+  })
+
+  watch(isAway, now => {
+    if (show) show.input.away = now
+  })
 
   const onAwake = ({ index, count, total, name }: AwakeEvent) => {
     awake.value = [...awake.value, index]

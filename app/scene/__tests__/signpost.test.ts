@@ -12,7 +12,7 @@ describe('the signpost', () => {
 
   it('stays inside the screen and points outwards', () => {
     const sign = placeSign({ x: 3, y: 0, isBehind: false }, WIDTH, HEIGHT)
-    expect(sign.x).toBe(WIDTH - 74)
+    expect(sign.x).toBe(WIDTH - 112)
     expect(sign.turn).toBeCloseTo(-Math.PI / 2, 1)
   })
 
