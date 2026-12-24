@@ -53,6 +53,7 @@ export const useShow = (
   const isStill = computed(() => isQuiet.value && phase.value !== 'title')
   const sharpness = createSharpness()
   const backlog = createBacklog()
+  const nextFrame = createEventHook<number>()
 
   let show: Show | null = null
   let isRunning = false
@@ -134,8 +135,8 @@ export const useShow = (
     director.on('drew', () => {
       isDrawHintDone = true
     })
-    ctx.device.lost.then(({ reason }) => {
-      if (reason === 'destroyed') return
+    ctx.device.lost.then(() => {
+      if (hasLeft) return
       audio.setMuted(true)
       fail(FAILURE.lost)
     })
@@ -144,6 +145,7 @@ export const useShow = (
   const frame = (deltaSeconds: number, nowMs: number) => {
     if (!show) return
     rest(deltaSeconds)
+    nextFrame.trigger(deltaSeconds)
     show.frame(deltaSeconds)
     backlog.add(show.ctx.device.queue.onSubmittedWorkDone(), nowMs)
     const sign = show.nextSign()
@@ -166,7 +168,7 @@ export const useShow = (
     const nowMs = seconds * 1000
     lastFrameMs ||= nowMs
     const passedMs = nowMs - lastFrameMs
-    if (passedMs < MIN_FRAME_MS || backlog.mustWait()) return
+    if (passedMs < MIN_FRAME_MS || backlog.mustWait(nowMs)) return
     lastFrameMs = nowMs
     if (passedMs < PAUSED_FRAME_MS) adapt(passedMs)
     const deltaMs = Math.min(passedMs, MAX_FRAME_MS)
@@ -286,6 +288,7 @@ export const useShow = (
     isDrawing,
     isStarting,
     device,
+    onFrame: nextFrame.on,
     start,
     restart,
     toggleSound,

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { SCENE_FRAME } from '~/scene/sceneFrame'
+
 const canvas = useTemplateRef('canvas')
 const signpost = useTemplateRef('signpost')
 
@@ -20,11 +22,14 @@ const {
   isDrawing,
   isStarting,
   device,
+  onFrame,
   start,
   restart,
   toggleSound,
   toggleDrawing,
 } = useShow(canvas, sign => signpost.value?.draw(sign))
+
+provide(SCENE_FRAME, onFrame)
 
 const isTitle = computed(() => ['boot', 'title'].includes(phase.value))
 const isFlying = computed(() => ['flight', 'calling'].includes(phase.value))

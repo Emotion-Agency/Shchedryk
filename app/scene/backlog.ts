@@ -7,9 +7,11 @@ const MEASURED_FRAMES = 20
 const SAME_RATE = 0.78
 const REST_WINDOWS = 16
 const LONGEST_REST_WINDOWS = 256
+const LONGEST_WAIT_MS = 1000
 
 export const createBacklog = () => {
-  let framesInWork = 0
+  const inWork = new Set<symbol>()
+  let waitingSinceMs = 0
   let limit = UNLIMITED
   let isTrial = false
   let usualRate = 0
@@ -51,27 +53,33 @@ export const createBacklog = () => {
 
   const measure = (nowMs: number) => {
     frames++
-    fewestInWork = Math.min(fewestInWork, framesInWork)
+    fewestInWork = Math.min(fewestInWork, inWork.size)
     if (frames === SETTLE_FRAMES) startMs = nowMs
     if (frames === SETTLE_FRAMES + MEASURED_FRAMES) {
       closeWindow(MEASURED_FRAMES / (nowMs - startMs))
     }
   }
 
-  const finish = () => {
-    framesInWork--
-  }
-
   const add = (work: Promise<unknown>, nowMs: number) => {
-    framesInWork++
+    const frame = Symbol('frame')
+    const finish = () => inWork.delete(frame)
+    inWork.add(frame)
     work.then(finish, finish)
     measure(nowMs)
   }
 
-  const mustWait = () => {
-    const isFull = framesInWork >= (isTrial ? TRIAL_LIMIT : limit)
-    hasWaited ||= isFull
-    return isFull
+  const mustWait = (nowMs: number) => {
+    const isFull = inWork.size >= (isTrial ? TRIAL_LIMIT : limit)
+    if (!isFull) {
+      waitingSinceMs = 0
+      return false
+    }
+    hasWaited = true
+    waitingSinceMs ||= nowMs
+    if (nowMs - waitingSinceMs < LONGEST_WAIT_MS) return true
+    inWork.clear()
+    waitingSinceMs = 0
+    return false
   }
 
   return { add, mustWait }

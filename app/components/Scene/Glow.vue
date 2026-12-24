@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { createGlow } from '~/scene/engine/glow.js'
+import { SCENE_FRAME } from '~/scene/sceneFrame'
 
 type Props = {
   device: GPUDevice | null
@@ -10,12 +11,12 @@ type Props = {
 type Glow = Awaited<ReturnType<typeof createGlow>>
 
 const FADE_SECONDS = 1.2
-const LONGEST_STEP_SECONDS = 1 / 20
 
 const { device, isShown, isReady } = defineProps<Props>()
 
 const canvas = useTemplateRef('canvas')
 const button = computed(() => canvas.value?.closest('button') ?? null)
+const onFrame = inject(SCENE_FRAME)
 const isCalm = useMediaQuery('(prefers-reduced-motion: reduce)')
 
 let glow: Glow | null = null
@@ -51,9 +52,8 @@ useEventListener(button, 'focus', () => {
 })
 useEventListener(button, 'blur', () => glow?.focus(false))
 
-useTick((_seconds, deltaMs) => {
+onFrame?.(deltaSeconds => {
   if (!glow) return
-  const deltaSeconds = Math.min(deltaMs / 1000, LONGEST_STEP_SECONDS)
   secondsLeft = isShown ? FADE_SECONDS : secondsLeft - deltaSeconds
   if (secondsLeft > 0) return glow.draw(deltaSeconds, isCalm.value)
   glow.destroy()
