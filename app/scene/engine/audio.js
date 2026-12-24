@@ -1687,6 +1687,7 @@ class Band {
     this.music = g(1, f('highpass', 34, 0.7, air))
     this.room = ctx.createConvolver()
     this.room.normalize = false
+    this.room.buffer = bank.get('ir')
     this.room.connect(g(1, this.music))
     const pre = ctx.createDelay(0.1)
     pre.delayTime.value = 0.024
@@ -1759,7 +1760,6 @@ class Band {
   }
   start(t) {
     this.t0 = t
-    this.room.buffer = this.bank.get('ir')
     this.loops.forEach((s, i) => s.start(t, i * 1.3))
     this.gust = t
   }

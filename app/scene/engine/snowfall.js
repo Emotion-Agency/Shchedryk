@@ -561,7 +561,7 @@ const SMOKE_SIM = `${SMOKE}
     p.vel = vec3f(0.0, 1.5, 0.0);
     p.level = 0.0;
     if (C.w >= 0.0) {
-      p.level = F.lights[i32(C.w)].level;
+      p.level = lampAt(u32(C.w)).level;
     }
   }
   let w = wake(p.pos);

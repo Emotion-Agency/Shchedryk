@@ -125,7 +125,7 @@ s.n = bump(wn, wp, (1.0 - e) * 0.045 + h * 0.012, 1.0);
   {
     ids: [4],
     code: `
-let L = F.lights[u32(clamp(lamp + 0.5, 0.0, 11.0))].level;
+let L = lampAt(u32(clamp(lamp + 0.5, 0.0, 11.0))).level;
 let w = hash11(aux * 255.0 + seed * 31.0);
 let fl = 0.86 + 0.10 * sin(F.time * (5.0 + 3.0 * w) + w * 40.0) * sin(F.time * 2.3 + w * 9.0)
   + 0.05 * sin(F.time * 13.0 + w * 70.0);
@@ -242,7 +242,7 @@ s.rough = 0.95;
   {
     ids: [15],
     code: `
-let L = F.lights[8].level;
+let L = lampAt(8u).level;
 let on = smoothstep(aux * 0.85, aux * 0.85 + 0.12, L);
 let h = hash11(floor(aux * 255.0) + 7.0 * seed);
 let tw = 0.55 + 0.45 * sin(F.time * (1.4 + h * 2.2) + h * 40.0);
@@ -398,7 +398,7 @@ fn shade(s: Surf, P: vec3f, gn: vec3f, V: vec3f, lamps: u32) -> vec3f {
   while (m != 0u) {
     let i = firstTrailingBit(m);
     m &= m - 1u;
-    let Q = F.lights[i];
+    let Q = lampAt(i);
     let d = Q.pos - P;
     let d2 = dot(d, d);
     let up = P.y - Q.pos.y;
@@ -410,9 +410,9 @@ fn shade(s: Surf, P: vec3f, gn: vec3f, V: vec3f, lamps: u32) -> vec3f {
       * (Q.level * mix(s.ao, 1.0, 0.35) * w * w * 11.0 / (d2 + 4.0)
       * select(1.0, 1.0 - smoothstep(0.9, 2.8, up), i < 7u));
   }
-  if (F.flashes[0].level + F.flashes[1].level + F.flashes[2].level + F.flashes[3].level > 0.004) {
-    for (var i = 0; i < 4; i++) {
-      let Q = F.flashes[i];
+  if (flashLevel() > 0.004) {
+    for (var i = 0u; i < 4u; i++) {
+      let Q = flashAt(i);
       let d = Q.pos - P;
       let d2 = dot(d, d);
       c += brdf(b, s.n, V, d / sqrt(d2)) * Q.color

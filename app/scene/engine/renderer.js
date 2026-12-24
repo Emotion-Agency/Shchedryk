@@ -8,7 +8,12 @@ export async function createRenderer(ctx, canvas) {
   const { device } = ctx
   const gc = canvas.getContext('webgpu')
   const format = navigator.gpu.getPreferredCanvasFormat()
-  gc.configure({ device, format, alphaMode: 'opaque' })
+  gc.configure({
+    device,
+    format,
+    alphaMode: 'opaque',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST,
+  })
   const parts = Promise.all([
     createBirdShadow(ctx),
     createPost(ctx, format),
@@ -67,6 +72,8 @@ export async function createRenderer(ctx, canvas) {
   let T = null
   let W = 0
   let H = 0
+  let hasPicture = false
+  let shownViewProj = null
   const RA = GPUTextureUsage.RENDER_ATTACHMENT
   const TB = GPUTextureUsage.TEXTURE_BINDING
   function resize(w, h) {
@@ -86,9 +93,21 @@ export async function createRenderer(ctx, canvas) {
       hdr: mk(w, h, ctx.HDR, RA | TB),
       refl: mk(rw, rh, ctx.HDR, RA | TB, { mipLevelCount: 4 }),
       reflDepth: mk(rw, rh, ctx.DEPTH, RA),
+      picture: mk(w, h, format, RA | GPUTextureUsage.COPY_SRC),
     }
+    hasPicture = false
     ice.resize(T)
     post.resize(T, w, h)
+  }
+  const present = () => {
+    const enc = device.createCommandEncoder()
+    enc.copyTextureToTexture(
+      { texture: T.picture.tex },
+      { texture: gc.getCurrentTexture() },
+      [W, H]
+    )
+    device.queue.submit([enc.finish()])
+    shownViewProj = uMain.vp
   }
   const R = {
     ctx,
@@ -100,7 +119,7 @@ export async function createRenderer(ctx, canvas) {
       return [W, H]
     },
     get viewProj() {
-      return uMain.vp
+      return shownViewProj
     },
     add(m) {
       modules.push(m)
@@ -122,18 +141,19 @@ export async function createRenderer(ctx, canvas) {
         calm: blank.calm.createView(),
       }
       const group = ctx.frameGroup(uMain.buffer, v)
-      const { moon, occ, calm, listed } = scene.bakeStatic(group)
+      const { moon, occ, calm, ready } = scene.bakeStatic(group)
       ice.bake(group)
       R.setMap('moon', moon)
       R.setMap('calm', calm)
       R.setMap('occ', occ)
-      return listed
+      return ready
     },
     lastState: null,
     profile: false,
     timings: {},
     resize,
-    frame(state, target) {
+    frame(state) {
+      if (hasPicture) present()
       const enc = device.createCommandEncoder()
       if (prof) prof.names = []
       uMain.write(state, W, H, { moonProj: scene.moonProj })
@@ -226,13 +246,7 @@ export async function createRenderer(ctx, canvas) {
       })
       paint(p, 'main', gMain)
       p.end()
-      post.run(
-        enc,
-        gMain,
-        state,
-        target ?? gc.getCurrentTexture().createView(),
-        stamp
-      )
+      post.run(enc, gMain, state, T.picture.view, stamp)
       let rb = null
       if (R.profile && prof && !prof.busy) {
         prof.busy = true
@@ -242,6 +256,8 @@ export async function createRenderer(ctx, canvas) {
         enc.copyBufferToBuffer(prof.buf, 0, rb, 0, 256)
       }
       device.queue.submit([enc.finish()])
+      if (!hasPicture) present()
+      hasPicture = true
       if (rb) {
         const names = [...prof.names]
         rb.mapAsync(GPUMapMode.READ).then(() => {

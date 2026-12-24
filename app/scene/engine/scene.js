@@ -366,7 +366,7 @@ fn pointAt(pos: vec4f) -> vec3f {
     * birdShadow(P + n * 0.5 + b / sqrt(b2) * 0.5);
   var mask = bits & 4095u;
   while (mask != 0u) {
-    let Q = F.lights[firstTrailingBit(mask)];
+    let Q = lampAt(firstTrailingBit(mask));
     mask &= mask - 1u;
     let d = Q.pos - P;
     let d2 = dot(d, d);
@@ -374,9 +374,9 @@ fn pointAt(pos: vec4f) -> vec3f {
     w += Q.color * Q.level * k * k * 11.0 / (d2 + 4.0)
       * sat((dot(n, d) / sqrt(d2 + 0.01) + wrap) * iw) * mix(ao, 1.0, 0.35);
   }
-  if (F.flashes[0].level + F.flashes[1].level + F.flashes[2].level + F.flashes[3].level > 0.004) {
-    for (var k = 0; k < 4; k++) {
-      let Q = F.flashes[k];
+  if (flashLevel() > 0.004) {
+    for (var k = 0u; k < 4u; k++) {
+      let Q = flashAt(k);
       let d = Q.pos - P;
       let d2 = dot(d, d);
       w += Q.color * Q.level * (0.35 + 0.65 * open) * 900.0 / (d2 + 900.0)
@@ -385,7 +385,7 @@ fn pointAt(pos: vec4f) -> vec3f {
   }
   if ((bits & ${GREAT_TREE}u) != 0u) {
     let h = sat((P.y - ${TREE.y}) / 15.0) * 0.85;
-    w += vec3f(1.0, 0.50, 0.18) * smoothstep(h, h + 0.15, F.lights[8].level)
+    w += vec3f(1.0, 0.50, 0.18) * smoothstep(h, h + 0.15, lampAt(8u).level)
       * (0.05 + 0.22 * ao * ao);
   }
   c += alb * w;
@@ -654,36 +654,53 @@ export async function createScene(ctx, maps) {
           .then(p => p.main)
       )
     )
-  const [mesh, big, leaf, ter, mMoon, tMoon, mTop, tTop] = await Promise.all([
-    split(MATERIALS + MESH_WGSL, {
-      label: 'mesh',
-      layouts: [placedBGL],
-      cullMode: 'none',
-    }),
-    fast(MESH_WGSL),
-    ctx.pipelines({
-      label: 'foliage',
-      module: ctx.shader(
-        MESH_WGSL.slice(0, MESH_WGSL.indexOf('@fragment fn fs(i: VOut)')) +
-          FOLIAGE_WGSL,
-        'foliage'
+  const K = ctx.light ? 4 : 8
+  const calmModule = device.createShaderModule({ code: CALM_WGSL(K) })
+  const [mesh, leaf, ter, mMoon, tMoon, mTop, tTop, calmest, openness] =
+    await Promise.all([
+      split(MATERIALS + MESH_WGSL, {
+        label: 'mesh',
+        layouts: [placedBGL],
+        cullMode: 'none',
+      }),
+      ctx.pipelines({
+        label: 'foliage',
+        module: ctx.shader(
+          MESH_WGSL.slice(0, MESH_WGSL.indexOf('@fragment fn fs(i: VOut)')) +
+            FOLIAGE_WGSL,
+          'foliage'
+        ),
+        vs: 'vsLeaf',
+        fs: 'fsLeaf',
+        layouts: [placedBGL],
+        cullMode: 'none',
+      }),
+      split(
+        MATERIALS +
+          TERRAIN_WGSL +
+          'struct TOut { @builtin(position) pos: vec4f, @location(0) y: f32 };',
+        { label: 'terrain', buffers: TL, layouts: [pBGL], cullMode: 'back' }
       ),
-      vs: 'vsLeaf',
-      fs: 'fsLeaf',
-      layouts: [placedBGL],
-      cullMode: 'none',
-    }),
-    split(
-      MATERIALS +
-        TERRAIN_WGSL +
-        'struct TOut { @builtin(position) pos: vec4f, @location(0) y: f32 };',
-      { label: 'terrain', buffers: TL, layouts: [pBGL], cullMode: 'back' }
-    ),
-    depthOnly(L0, mm, [], 'vsMoon'),
-    depthOnly(L1, tm, TL, 'vsMoon'),
-    top(mm, [], L0),
-    top(tm, TL, L1),
-  ])
+      depthOnly(L0, mm, [], 'vsMoon'),
+      depthOnly(L1, tm, TL, 'vsMoon'),
+      top(mm, [], L0),
+      top(tm, TL, L1),
+      device.createRenderPipelineAsync({
+        label: 'calm',
+        layout: 'auto',
+        vertex: { module: calmModule },
+        fragment: { module: calmModule, targets: [{ format: 'rg32float' }] },
+      }),
+      device.createComputePipelineAsync({
+        label: 'openness',
+        layout: 'auto',
+        compute: {
+          module: device.createShaderModule({ code: SKYVIS_WGSL }),
+          entryPoint: 'main',
+        },
+      }),
+    ])
+  let big = []
   const items = []
   const total = { vertices: 0, places: 0, indices: 0, corners: land.count }
   const alive = []
@@ -954,19 +971,12 @@ export async function createScene(ctx, maps) {
       p.setBindGroup(0, blankGroup)
       drawStatic(p, tTop, mTop, 't')
       p.end()
-      const K = ctx.light ? 4 : 8
       const calm = ctx.texture(
         moon.width / K,
         moon.height / K,
         'rg32float',
         GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
       )
-      const cw = device.createShaderModule({ code: CALM_WGSL(K) })
-      const cp = device.createRenderPipeline({
-        layout: 'auto',
-        vertex: { module: cw },
-        fragment: { module: cw, targets: [{ format: 'rg32float' }] },
-      })
       p = e.beginRenderPass({
         colorAttachments: [
           {
@@ -977,27 +987,22 @@ export async function createScene(ctx, maps) {
           },
         ],
       })
-      p.setPipeline(cp)
+      p.setPipeline(calmest)
       p.setBindGroup(
         0,
         device.createBindGroup({
-          layout: cp.getBindGroupLayout(0),
+          layout: calmest.getBindGroupLayout(0),
           entries: [{ binding: 0, resource: moon.createView() }],
         })
       )
       p.draw(3)
       p.end()
-      const m = device.createShaderModule({ code: SKYVIS_WGSL })
-      const pipe = device.createComputePipeline({
-        layout: 'auto',
-        compute: { module: m, entryPoint: 'main' },
-      })
       const c = e.beginComputePass()
-      c.setPipeline(pipe)
+      c.setPipeline(openness)
       c.setBindGroup(
         0,
         device.createBindGroup({
-          layout: pipe.getBindGroupLayout(0),
+          layout: openness.getBindGroupLayout(0),
           entries: [
             { binding: 0, resource: raw.createView() },
             { binding: 1, resource: ctx.sClamp },
@@ -1045,7 +1050,10 @@ export async function createScene(ctx, maps) {
             if (!it.moves) it.mesh = null
           }
         })
-      return { moon, occ, calm, listed }
+      const ready = Promise.all([listed, fast(MESH_WGSL)]).then(([, made]) => {
+        big = made
+      })
+      return { moon, occ, calm, ready }
     },
   }
 }

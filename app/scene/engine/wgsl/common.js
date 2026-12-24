@@ -42,8 +42,8 @@ struct Frame {
   wind: vec3f,
   exposure: f32,
   story: vec4f,
-  lights: array<Light, 12>,
-  flashes: array<Light, 4>,
+  lights: array<vec4f, 24>,
+  flashes: array<vec4f, 8>,
 };
 
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -60,6 +60,22 @@ struct Frame {
 const PI = 3.14159265;
 const MAP_MIN = vec2f(-80.0, -104.0);
 const MAP_SIZE = 160.0;
+
+fn lampAt(k: u32) -> Light {
+  let a = F.lights[k * 2u];
+  let b = F.lights[k * 2u + 1u];
+  return Light(a.xyz, a.w, b.xyz, b.w);
+}
+
+fn flashAt(k: u32) -> Light {
+  let a = F.flashes[k * 2u];
+  let b = F.flashes[k * 2u + 1u];
+  return Light(a.xyz, a.w, b.xyz, b.w);
+}
+
+fn flashLevel() -> f32 {
+  return F.flashes[1].w + F.flashes[3].w + F.flashes[5].w + F.flashes[7].w;
+}
 
 fn mapUV(xz: vec2f) -> vec2f {
   return (xz - MAP_MIN) / MAP_SIZE;
@@ -181,7 +197,7 @@ fn moonShadow(p: vec3f, n: vec3f) -> f32 {
 
 fn lampMask(p: vec3f) -> u32 {
   var m = 0u;
-  ${Array.from({ length: 12 }, (_, k) => `{ let L = F.lights[${k}]; let d = p - L.pos; m |= select(0u, ${1 << k}u, L.level > 0.004 && dot(d, d) < L.radius * L.radius${k < 7 ? ' && d.y < 2.8' : ''}); }`).join('\n  ')}
+  ${Array.from({ length: 12 }, (_, k) => `{ let L = lampAt(${k}u); let d = p - L.pos; m |= select(0u, ${1 << k}u, L.level > 0.004 && dot(d, d) < L.radius * L.radius${k < 7 ? ' && d.y < 2.8' : ''}); }`).join('\n  ')}
   return m;
 }
 
@@ -199,8 +215,8 @@ fn ambientAt(p: vec3f) -> vec3f {
   let b = F.birdPos - p;
   let bd = dot(b, b);
   c += F.birdCol * F.birdLevel * 9.0 / (bd + 1.2) * sat(1.0 - bd / (F.birdRadius * F.birdRadius));
-  for (var i = 0; i < 10; i++) {
-    let L = F.lights[i];
+  for (var i = 0u; i < 10u; i++) {
+    let L = lampAt(i);
     if (L.level < 0.004) {
       continue;
     }
@@ -209,8 +225,8 @@ fn ambientAt(p: vec3f) -> vec3f {
     let w = sat(1.0 - r2 / (L.radius * L.radius));
     c += L.color * L.level * w * w * 5.0 / (r2 + 5.0);
   }
-  for (var i = 0; i < 4; i++) {
-    let L = F.flashes[i];
+  for (var i = 0u; i < 4u; i++) {
+    let L = flashAt(i);
     if (L.level < 0.004) {
       continue;
     }

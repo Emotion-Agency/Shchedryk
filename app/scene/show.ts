@@ -2,6 +2,7 @@ import { projectPoint, type ScreenPoint } from './signpost'
 import { TREE } from './voices'
 import { createAudio } from './engine/audio.js'
 import SoundWorker from './engine/audio.js?worker'
+import Compiler from './engine/compile.worker.js?worker'
 import { createBeacons } from './engine/beacons.js'
 import { addChurch, createCarolers } from './engine/church.js'
 import { createDeform } from './engine/deform.js'
@@ -70,7 +71,7 @@ export const createShow = async ({
   onProgress,
 }: Options) => {
   const step = createSteps(onProgress)
-  const gpu = await createGPU()
+  const gpu = await createGPU(() => new Compiler())
   const isPhone =
     isTouch || Math.min(screen.width, screen.height) < PHONE_SCREEN_PX
   const ctx = Object.assign(gpu, { light: isPhone })
@@ -218,6 +219,7 @@ export const createShow = async ({
       await ctx.device.queue.onSubmittedWorkDone()
       await yieldToPage()
     }
+    ctx.stopCompilers()
     await step()
     prepareSound().catch(() => {})
   }

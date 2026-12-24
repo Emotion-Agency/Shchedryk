@@ -1,10 +1,11 @@
+import { compileInParallel } from './compile.js'
 import { COMMON, FRAME_BYTES } from './wgsl/common.js'
 
 const HDR = 'rgba16float'
 const DEPTH = 'depth32float'
 const SAMPLES = 4
 
-export async function createGPU() {
+export async function createGPU(createCompiler) {
   if (!navigator.gpu) throw new Error('no-webgpu')
   const adapter = await navigator.gpu.requestAdapter({
     powerPreference: 'high-performance',
@@ -18,6 +19,7 @@ export async function createGPU() {
     console.error('[webgpu]', e.error.message)
     ;(globalThis.__gpuErrors ??= []).push(e.error.message)
   })
+  const stopCompilers = compileInParallel(device, createCompiler)
   const V = GPUShaderStage.VERTEX
   const Fr = GPUShaderStage.FRAGMENT
   const C = GPUShaderStage.COMPUTE
@@ -68,6 +70,7 @@ export async function createGPU() {
   const ctx = {
     adapter,
     device,
+    stopCompilers,
     frameBGL,
     sClamp,
     sWrap,

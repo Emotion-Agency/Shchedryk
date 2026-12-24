@@ -96,8 +96,8 @@ struct VO {
     sc += F.birdCol * F.birdLevel * acc / f32(M) * (a1 - a0) / h * F.fogDensity * 52.0;
   }
   let k = F.fogDensity * 2.4;
-  for (var i = 0; i < 12; i++) {
-    let Q = F.lights[i];
+  for (var i = 0u; i < 12u; i++) {
+    let Q = lampAt(i);
     if (Q.level < 0.01) {
       continue;
     }
@@ -108,8 +108,8 @@ struct VO {
     }
     sc += Q.color * Q.level * k * 1.15 * max(airlight(Q.pos, rd, far, 3.0) - 1.6 / Q.radius, 0.0);
   }
-  for (var i = 0; i < 4; i++) {
-    let Q = F.flashes[i];
+  for (var i = 0u; i < 4u; i++) {
+    let Q = flashAt(i);
     if (Q.level < 0.01) {
       continue;
     }
