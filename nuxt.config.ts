@@ -47,7 +47,7 @@ export default defineNuxtConfig({
   },
 
   runtimeConfig: {
-    public: { siteUrl: '' },
+    public: { siteUrl: 'https://shchedryk.emotion-agency.com' },
   },
 
   routeRules: {

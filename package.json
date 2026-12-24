@@ -1,6 +1,7 @@
 {
   "name": "shchedryk",
   "description": "Shchedryk: an interactive New Year scene in WebGPU",
+  "homepage": "https://shchedryk.emotion-agency.com",
   "author": "Emotion Agency",
   "private": true,
   "type": "module",
