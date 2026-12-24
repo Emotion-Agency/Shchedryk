@@ -70,11 +70,11 @@ onBeforeUnmount(() => glow?.destroy())
 <style lang="scss" scoped>
 .scene-glow {
   position: absolute;
-  top: rem(-110);
-  left: rem(-110);
-  width: calc(100% + rem(220));
+  top: rem(-190);
+  left: rem(-190);
+  width: calc(100% + rem(380));
   max-width: none;
-  height: calc(100% + rem(220));
+  height: calc(100% + rem(380));
   pointer-events: none;
 }
 </style>

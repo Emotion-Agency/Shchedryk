@@ -26,7 +26,7 @@ const PI = 3.14159265;
 const GOLD = vec3f(1.0, 0.69, 0.32);
 const AMBER = vec3f(1.0, 0.47, 0.15);
 const CANDLE = vec3f(1.0, 0.88, 0.66);
-const REACH = 106.0;
+const REACH = 186.0;
 
 fn hash1(n: f32) -> f32 {
   return fract(sin(n * 127.1 + 11.7) * 43758.5453);
@@ -110,7 +110,7 @@ fn light(color: vec3f, veil: f32) -> vec4f {
 
 fn window(p: vec2f) -> f32 {
   let space = G.size * 0.5 / G.scale - abs(p);
-  return smoothstep(0.0, 24.0, min(space.x, space.y));
+  return smoothstep(0.0, 60.0, min(space.x, space.y));
 }
 
 @vertex
@@ -123,7 +123,7 @@ fn flames(p: vec2f, edge: vec2f, reach: f32, up: f32) -> f32 {
   let flow = vec3f(edge * 0.085, reach * 0.05 - G.rise * 0.8);
   let warp = noise(vec3f(p * 0.03, G.rise * 0.35)) * 1.6;
   let lick = smoothstep(0.25, 0.9, wisps(flow + vec3f(warp, warp * 0.6, 0.0)));
-  let tall = (4.0 + 24.0 * lick) * (1.0 + 0.35 * up) * (1.0 + 0.35 * G.hover);
+  let tall = (6.0 + 38.0 * lick) * (1.0 + 0.35 * up) * (1.0 + 0.35 * G.hover);
   return exp(-reach / tall) * (0.25 + 1.1 * lick);
 }
 
@@ -134,25 +134,16 @@ fn rays(p: vec2f, reach: f32) -> f32 {
   let wide = noise(vec3f(turned * 4.0, G.time * 0.3 + 4.0));
   let thin = noise(vec3f(turned * 13.0, 9.0 - G.time * 0.2));
   let beam = smoothstep(0.28, 0.95, wide * 0.55 + thin * 0.55);
-  return beam * exp(-reach / (24.0 + 16.0 * wide)) * (0.6 + 0.8 * G.hover);
+  return beam * exp(-reach / (38.0 + 30.0 * wide)) * (0.9 + 0.8 * G.hover);
 }
 
 fn halo(p: vec2f, normal: vec2f, edge: vec2f, reach: f32, force: f32) -> vec3f {
   let up = clamp(-normal.y, -1.0, 1.0);
   let flame = flames(p, edge, reach, up);
-  return GOLD * (exp(-reach / 14.0) * 0.4 + exp(-reach / 40.0) * 0.2) * force
-    + mix(AMBER, GOLD, exp(-reach / 16.0)) * flame * 0.5 * force
-    + GOLD * rays(p, reach) * 0.95;
-}
-
-fn surface(p: vec2f, d: f32, near: f32) -> vec3f {
-  let period = fract(G.time / 4.4);
-  let sweep = mix(-G.pill.x - 60.0, G.pill.x + 60.0, smoothstep(0.0, 0.26, period));
-  let slant = p.x + p.y * 0.5 - sweep;
-  let sheen = exp(-slant * slant / 150.0) * 0.6 + exp(-(slant + 24.0) * (slant + 24.0) / 14.0) * 0.35;
-  return vec3f(1.0, 0.95, 0.86) * sheen * (1.0 - G.calm)
-    + CANDLE * exp(d / 5.0) * (0.35 + 0.35 * G.hover)
-    + vec3f(1.0, 0.94, 0.84) * near * 0.4;
+  return CANDLE * exp(-reach / 5.0) * 0.9 * force
+    + GOLD * (exp(-reach / 17.0) * 0.95 + exp(-reach / 58.0) * 0.45) * force
+    + mix(AMBER, GOLD, exp(-reach / 24.0)) * flame * 0.75 * force
+    + GOLD * rays(p, reach) * 1.2;
 }
 
 @fragment
@@ -169,20 +160,16 @@ fn auraFragment(@builtin(position) at: vec4f) -> @location(0) vec4f {
   }
   let normal = away / far;
   let outside = smoothstep(-0.7, 0.7, d);
-  let inside = 1.0 - outside;
   let reach = max(d, 0.0);
   let share = along(p);
 
   let breath = 0.86 + 0.14 * sin(G.time * 1.9) * (1.0 - G.calm);
   let near = exp(-dot(p - G.pointer, p - G.pointer) / 1500.0) * G.hover;
-  let force = breath * (1.0 + 0.55 * G.hover + 0.5 * G.press);
+  let force = breath * (1.0 + 0.4 * G.hover + 0.4 * G.press);
 
   var color = vec3f(0.0);
   if (outside > 0.0) {
     color += halo(p, normal, spine + normal * r, reach, force) * outside;
-  }
-  if (inside > 0.0) {
-    color += surface(p, d, near) * inside;
   }
 
   let chase = mix(comet(share, G.run) + 0.8 * comet(share, G.run + 0.5), 0.45, G.calm);
@@ -201,7 +188,7 @@ fn auraFragment(@builtin(position) at: vec4f) -> @location(0) vec4f {
 
   color *= G.power * smoothstep(0.0, 1.0, 1.0 - reach / REACH) * window(p);
   let grain = (hash3(vec3f(at.xy, fract(G.time) * 61.0)) - 0.5) / 255.0;
-  let shown = light(color, mix(G.veil, 1.0, inside));
+  let shown = light(color, G.veil * outside);
   return clamp(shown + grain * smoothstep(0.0, 0.02, shown.a), vec4f(0.0), vec4f(1.0));
 }
 

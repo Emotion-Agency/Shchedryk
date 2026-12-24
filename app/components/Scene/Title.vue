@@ -26,12 +26,7 @@ const barStyle = computed(() => ({
 <template>
   <div class="scene-title" :class="{ 'is-gone': !isShown }">
     <div class="scene-title__body">
-      <h1 class="scene-title__name">Shchedryk</h1>
-      <p class="scene-title__story">
-        The world knows this Ukrainian carol as Carol of the Bells. Tonight its
-        village has fallen asleep before midnight. Fly the swallow from house to
-        house, wake the lights and the voices, and bring in the New Year.
-      </p>
+      <h1 class="scene-title__name"><SceneName /></h1>
       <LoFiButton
         class="scene-title__start"
         :class="{ 'is-loading': isLoading }"
@@ -92,44 +87,27 @@ const barStyle = computed(() => ({
 .scene-title__body {
   display: grid;
   justify-items: center;
+  gap: rem(20);
+  width: 100%;
 }
 
 .scene-title__name {
-  color: var(--candle);
-  font-family: 'Bona Nova', Georgia, serif;
-  font-size: clamp(rem(56), min(vw(270), 18svh), rem(120));
-  font-weight: 400;
-  letter-spacing: -0.02em;
-  line-height: 1;
-  text-shadow: 0 0 rem(60) var(--candle-glow);
-}
-
-.scene-title__story {
   position: relative;
   z-index: 1;
-  max-width: rem(538);
-  margin-top: rem(20);
-  line-height: 1.2;
-
-  @media (max-width: $br3) {
-    text-wrap: balance;
-  }
-
-  @media (max-height: 480px) {
-    margin-top: rem(12);
-  }
+  display: grid;
+  justify-items: center;
+  width: 100%;
 }
 
 .scene-title__start {
   position: relative;
   min-width: rem(120);
   height: rem(54);
-  margin-top: rem(28);
   padding: 0 rem(30);
   border-radius: rem(27);
   background: var(--button);
   box-shadow: 0 rem(4) rem(24) var(--button-light);
-  color: var(--text-on-fill);
+  color: var(--button-text);
   font-weight: 500;
   pointer-events: auto;
   -webkit-tap-highlight-color: transparent;
@@ -141,7 +119,6 @@ const barStyle = computed(() => ({
 
   @media (hover: hover) {
     &:hover:enabled {
-      background: var(--button-active);
       scale: 1.05;
     }
   }
@@ -159,10 +136,6 @@ const barStyle = computed(() => ({
     background: var(--button-idle);
     box-shadow: none;
     color: var(--foreground);
-  }
-
-  @media (max-height: 480px) {
-    margin-top: rem(16);
   }
 }
 
@@ -183,7 +156,7 @@ const barStyle = computed(() => ({
   left: 0;
   width: 100%;
   height: rem(3);
-  background: var(--button);
+  background: var(--foreground);
   transform-origin: left;
   transition-property: transform;
   transition-timing-function: cubic-bezier(0.2, 0.6, 0.4, 1);
@@ -197,7 +170,6 @@ const barStyle = computed(() => ({
   align-items: center;
   max-width: calc(100% - rem(140));
   height: rem(44);
-  color: var(--foreground-muted);
   font-size: rem(12);
   line-height: 1;
   text-align: left;
@@ -209,7 +181,6 @@ const barStyle = computed(() => ({
   display: grid;
   justify-items: center;
   gap: rem(10);
-  color: var(--foreground-muted);
   font-size: rem(15);
 
   @media (max-height: 480px) {

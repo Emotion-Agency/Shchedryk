@@ -88,7 +88,7 @@ export default defineNuxtConfig({
         global: true,
       },
       {
-        name: 'Golos Text',
+        name: 'Manrope',
         provider: 'google',
         weights: [400, 500],
         styles: ['normal'],

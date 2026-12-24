@@ -12,10 +12,8 @@
   padding: 0 rem(7);
   border-radius: rem(7);
   background: var(--key);
-  box-shadow:
-    inset 0 0 0 1px var(--key-edge),
-    inset 0 rem(-2) 0 var(--key-side);
-  color: var(--foreground);
+  box-shadow: inset 0 rem(-2) 0 var(--key-side);
+  color: var(--key-text);
   font-family: inherit;
   font-size: rem(14);
   font-weight: 500;

@@ -1,10 +1,9 @@
 @use 'sass:color';
 
 $night: #0a1422;
-$snow: #eef3fa;
+$snow: #fff;
 $frost: #b4c3d8;
 $honey: #ffc46b;
-$peach: #f4cd9d;
 $danger: #c0271d;
 
 :root {
@@ -36,16 +35,16 @@ $danger: #c0271d;
   --candle-glow-strong: #{color.change(#ffb054, $alpha: 0.55)};
   --lamp: #ffe2b0;
 
-  --button: #{$peach};
-  --button-active: #ffdfb8;
-  --button-light: #{color.change($peach, $alpha: 0.35)};
+  --button: #{$snow};
+  --button-light: #{color.change(#ffb054, $alpha: 0.5)};
+  --button-text: #{$night};
   --button-idle: #{color.change($frost, $alpha: 0.16)};
   --tool: #{color.change($night, $alpha: 0.38)};
   --tool-active: #{color.change(#263c5c, $alpha: 0.75)};
 
-  --key: #{color.change(#182840, $alpha: 0.72)};
-  --key-edge: #{color.change($frost, $alpha: 0.38)};
-  --key-side: #{color.change($frost, $alpha: 0.22)};
+  --key: #{$snow};
+  --key-side: #ffc53d;
+  --key-text: #{$night};
 
   --window: #{color.change($night, $alpha: 0.55)};
   --window-edge: #{color.change($frost, $alpha: 0.5)};
