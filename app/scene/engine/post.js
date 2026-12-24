@@ -362,7 +362,7 @@ export async function createPost(ctx, format) {
   }
   const post = {
     focus: 48,
-    dof: 0.75,
+    dof: 0.2,
     fade: 1,
     vignette: 0.55,
     resize(T, w, h) {

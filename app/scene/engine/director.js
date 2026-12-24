@@ -648,7 +648,6 @@ export function createDirector({
       )
       cam.focus = damp(cam.focus, fd, 2.2, dt)
       post.focus = cam.focus
-      post.dof = phase === 'finale' ? 0.35 : 0.8
     },
     reset() {
       awake.fill(false)
